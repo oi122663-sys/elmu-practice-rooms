@@ -216,14 +216,10 @@ function pianoIcon(kind, x, y, size) {
 function pillWidth(text) {
   let w = 0;
   for (const ch of text) w += ch === ' ' ? 7 : ch.charCodeAt(0) < 128 ? 13 : 21.5;
-  return Math.round(w) + 54;
+  return Math.round(w) + 50;
 }
 function setPill(node, text) {
-  const w = pillWidth(text), x = node.cx - w / 2;
-  node.pill.setAttribute('x', x);
-  node.pill.setAttribute('width', w);
-  node.dot.setAttribute('cx', x + 22);
-  node.st.setAttribute('x', x + 36);
+  node.pill.setAttribute('width', pillWidth(text));
   node.st.textContent = text;
 }
 
@@ -243,14 +239,14 @@ function buildMaps() {
   );
   for (const r of ROOMS) {
     const g = s('g', { class: 'room pick free', tabindex: 0, role: 'button', 'data-room': r.id });
-    const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-    const size = r.h < 200 ? 76 : Math.max(88, Math.min(128, Math.round(Math.min(r.w, r.h) * 0.46)));
-    const lbl = s('g', { class: 'lbl' });
-    const pill = s('rect', { class: 'pill', x: cx - 60, y: cy - 11, width: 120, height: 38, rx: 19 });
-    const dot = s('circle', { class: 'dot', cx: cx - 38, cy: cy + 8, r: 6 });
-    const st = s('text', { class: 'st', x: cx - 24, y: cy + 16 }, '');
-    const dt = s('text', { class: 'dt', x: cx, y: cy + 58 }, '');
-    lbl.append(s('text', { class: 'nm', x: cx, y: cy - 28 }, r.name), pill, dot, st, dt);
+    const narrow = r.w < 200, lx = r.x + (narrow ? 14 : 22);
+    const size = r.h < 200 ? 76 : Math.max(88, Math.min(120, Math.round(Math.min(r.w, r.h) * 0.4)));
+    const lbl = s('g', { class: narrow ? 'lbl sm' : 'lbl' });
+    const pill = s('rect', { class: 'pill', x: lx - 2, y: r.y + 66, width: 120, height: 36, rx: 18 });
+    const dot = s('circle', { class: 'dot', cx: lx + 18, cy: r.y + 84, r: 6 });
+    const st = s('text', { class: 'st', x: lx + 32, y: r.y + 92 }, '');
+    const dt = s('text', { class: 'dt', x: lx + 2, y: r.y + 132 }, '');
+    lbl.append(s('text', { class: 'nm', x: lx, y: r.y + 52 }, r.name), pill, dot, st, dt);
     g.append(
       s('rect', { class: 'base', x: r.x, y: r.y, width: r.w, height: r.h, rx: 18 }),
       s('rect', { class: 'edge', x: r.x + 6, y: r.y + 6, width: r.w - 12, height: r.h - 12, rx: 13 }),
@@ -258,7 +254,7 @@ function buildMaps() {
       lbl);
     g.addEventListener('click', () => openRoom(r.id));
     g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRoom(r.id); } });
-    mapNodes[r.id] = { g, st, dt, pill, dot, lbl, cx };
+    mapNodes[r.id] = { g, st, dt, pill };
     m5.append(g);
   }
   const m1 = $('#map-1');
@@ -429,7 +425,6 @@ function paint() {
     node.g.setAttribute('aria-label', r.name + ', ' + st + (dt ? ', ' + dt : ''));
     setPill(node, st);
     node.dt.textContent = dt;
-    node.lbl.setAttribute('transform', dt ? 'translate(0 0)' : 'translate(0 16)');
   }
 
   // 요약
