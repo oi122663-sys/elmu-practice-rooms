@@ -389,7 +389,7 @@ function paint() {
   $('#lg-free').textContent = isToday ? '지금 비어 있음' : '예약 없음';
   $('#lg-busy-wrap').hidden = !isToday;
   $('#lg-later').textContent = isToday ? '오늘 뒤에 예약 있음' : '예약 있음';
-  if (!$('#map-5').hidden) {
+  if (!$('#map-5').hasAttribute('hidden')) {
     $('#map-hint').textContent = book
       ? (admin ? '방을 누르면 그 방의 예약을 보고 새 예약을 넣을 수 있어요.' : '방을 누르면 그 방의 예약을 보고 예약을 신청할 수 있어요.')
       : needsLogin() ? (ADMIN_PAGE ? '방을 누르면 그 방의 예약 시간을 볼 수 있어요. 예약을 넣거나 승인하려면 관리자로 로그인해 주세요.'
@@ -1057,8 +1057,8 @@ function wire() {
   const tabs = { 5: $('#tab-5'), 1: $('#tab-1') };
   const showFloor = f => {
     for (const k in tabs) tabs[k].setAttribute('aria-selected', String(k === f));
-    $('#map-5').hidden = f !== '5';
-    $('#map-1').hidden = f !== '1';
+    // svg에는 hidden 속성 값이 따로 없어서 속성으로 직접 켜고 끈다
+    for (const k of ['5', '1']) { const m = $('#map-' + k); if (f === k) m.removeAttribute('hidden'); else m.setAttribute('hidden', ''); }
     $('#legend').hidden = f !== '5';
     if (f === '1') $('#map-hint').textContent = '1층은 선생님이 쓰는 레슨실이라 지금은 예약을 받지 않고 위치만 보여 드려요.';
     else paint();
