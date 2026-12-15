@@ -1,0 +1,663 @@
+/* 엘뮤 뮤직 연습실 예약 · 화면
+ * 저장은 store.js가 맡고, 여기는 그리기와 입력만 한다.
+ */
+(() => {
+'use strict';
+
+const Store = window.ElmuStore;
+const FIREBASE_VERSION = '13.4.0';
+const TZ = 'Asia/Seoul';
+
+/* ---------- 고정 자료: 배치도에서 옮긴 방 (단위 cm) ---------- */
+const R = (id, name, kind, x, y, w, h) => ({ id, name, kind, x, y, w, h });
+const ROOMS = [
+  R('g01', '그랜드 01', 'grand', 206.5, 10, 280, 230),
+  R('g02', '그랜드 02', 'grand', 503, 10, 280, 230),
+  R('g03', '그랜드 03', 'grand', 799.5, 10, 300, 230),
+  R('g04', '그랜드 04', 'grand', 1116, 10, 301.5, 230),
+  R('g05', '그랜드 05', 'grand', 1135.4, 383, 282, 324),
+  R('g06', '그랜드 06', 'grand', 1135.4, 727, 282, 323),
+  R('p01', '연습 01', 'upright', 10, 950, 266.5, 180),
+  R('p02', '연습 02', 'upright', 10, 753.5, 266.5, 180),
+  R('p03', '연습 03', 'upright', 10, 557, 266.5, 180),
+  R('p04', '연습 04', 'upright', 10, 360.5, 266.5, 180),
+  R('p05', '연습 05', 'upright', 10, 10, 180, 334),
+  R('p06', '연습 06', 'upright', 433, 660.5, 221.8, 259.5),
+  R('p07', '연습 07', 'upright', 674.8, 660.5, 211.8, 259.5),
+  R('p08', '연습 08', 'upright', 906.6, 660.5, 208.8, 259.5),
+  R('p09', '연습 09', 'upright', 433, 383, 221.8, 257.5),
+  R('p10', '연습 10', 'upright', 674.8, 383, 211.8, 257.5),
+  R('p11', '연습 11', 'upright', 906.6, 383, 208.8, 257.5)
+];
+const ROOM_BY_ID = Object.fromEntries(ROOMS.map(r => [r.id, r]));
+const KIND = { grand: '그랜드 피아노', upright: '업라이트 피아노' };
+const F1 = [
+  ['레슨 01', 550, 853, 221, 267], ['레슨 02', 792, 853, 221, 267],
+  ['레슨 03', 743, 468, 269, 210], ['레슨 04', 743, 237, 269, 210],
+  ['레슨 05', 743, 13, 269, 214], ['레슨 06', 1170, 741, 273, 231],
+  ['레슨 07', 1170, 510, 273, 210], ['레슨 08', 1170, 244, 273, 246],
+  ['레슨 09', 1170, 13, 273, 204], ['연주홀 01', 67, 391, 662, 298],
+  ['라운지', 67, 727, 462, 393]
+];
+/* 기본값. 관리자가 "운영 설정"에서 바꾸면 그 값이 쓰인다. */
+const DEF = { open: 540, close: 1320, slot: 30, max: 120, studentBooking: true, showNames: false };
+
+/* ---------- 작은 도구 ---------- */
+const $ = s => document.querySelector(s);
+const SVG = 'http://www.w3.org/2000/svg';
+function h(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  if (attrs) for (const k in attrs) {
+    if (k === 'class') n.className = attrs[k];
+    else if (k === 'text') n.textContent = attrs[k];
+    else if (attrs[k] === true) n.setAttribute(k, '');
+    else if (attrs[k] !== false && attrs[k] != null) n.setAttribute(k, attrs[k]);
+  }
+  for (const c of kids) if (c != null) n.append(c);
+  return n;
+}
+function s(tag, attrs, text) {
+  const n = document.createElementNS(SVG, tag);
+  if (attrs) for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (text != null) n.textContent = text;
+  return n;
+}
+const pad = n => String(n).padStart(2, '0');
+const hm = m => pad(Math.floor(m / 60)) + ':' + pad(m % 60);
+const kstFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+function kstNow() {
+  const p = {};
+  for (const x of kstFmt.formatToParts(new Date())) p[x.type] = x.value;
+  return { date: p.year + '-' + p.month + '-' + p.day, min: (Number(p.hour) % 24) * 60 + Number(p.minute) };
+}
+function addDays(d, n) {
+  const t = new Date(d + 'T00:00:00Z');
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+const dayFmt = new Intl.DateTimeFormat('ko-KR', { timeZone: 'UTC', month: 'long', day: 'numeric', weekday: 'short' });
+const dateLabel = d => dayFmt.format(new Date(d + 'T00:00:00Z'));
+function lenLabel(m) {
+  const hh = Math.floor(m / 60), mm = m % 60;
+  return (hh ? hh + '시간' : '') + (hh && mm ? ' ' : '') + (mm ? mm + '분' : '');
+}
+const overlaps = Store.overlaps;
+function validCfg(v) {
+  const c = { ...DEF };
+  if (!v || typeof v !== 'object') return c;
+  if (Number.isInteger(v.open) && v.open >= 0 && v.open < 1440 && v.open % 60 === 0) c.open = v.open;
+  if (Number.isInteger(v.close) && v.close > c.open && v.close <= 1440 && v.close % 60 === 0) c.close = v.close;
+  if (c.close <= c.open) { c.open = DEF.open; c.close = DEF.close; }
+  if (v.slot === 30 || v.slot === 60) c.slot = v.slot;
+  if (Number.isInteger(v.max) && v.max >= 0 && v.max <= 1440) c.max = v.max;
+  if (typeof v.studentBooking === 'boolean') c.studentBooking = v.studentBooking;
+  if (typeof v.showNames === 'boolean') c.showNames = v.showNames;
+  return c;
+}
+function remember(key, value) {
+  try {
+    if (value === undefined) return localStorage.getItem(key) || '';
+    localStorage.setItem(key, value);
+  } catch (e) { /* 저장이 막힌 브라우저에서는 기억하지 않는다 */ }
+  return '';
+}
+
+/* ---------- 상태 ---------- */
+const S = {
+  date: kstNow().date,
+  cfg: { ...DEF },
+  items: {}, names: {}, dayLoaded: false,
+  store: null,
+  st: { kind: 'none', ready: false, live: false, uid: null, isAdmin: false, email: null, authError: null },
+  fail: false, waiting: false,
+  sheetRoom: null, pending: false
+};
+const isAdmin = () => !!S.st.isAdmin;
+const canBook = () => !!S.store && !!S.st.uid && (isAdmin() || S.cfg.studentBooking);
+const seesNames = () => isAdmin() || S.cfg.showNames;
+const isMine = b => !!S.st.uid && b.u === S.st.uid;
+const canCancel = b => !!S.store && !!S.st.uid && (isAdmin() || isMine(b));
+const roomItems = id => S.items[id] || [];
+function labelFor(roomId, b) {
+  const d = ((S.names[roomId] || {})[Store.hhmm(b.s)]) || null;
+  if (seesNames() && d && d.name) return { text: String(d.name), note: d.note ? String(d.note) : '' };
+  if (isMine(b)) return { text: '내 예약', note: '' };
+  return { text: '예약됨', note: '' };
+}
+
+/* ---------- 배치도 그리기 ---------- */
+const mapNodes = {};
+function buildMaps() {
+  const m5 = $('#map-5');
+  m5.append(
+    s('path', { class: 'shell', d: 'M0 0H1427.5V1070H286.5V1140H0Z' }),
+    s('rect', { class: 'hall', x: 190, y: 243, width: 1040, height: 120 }),
+    s('rect', { class: 'hall', x: 293, y: 363, width: 120, height: 697 }),
+    s('rect', { class: 'hall', x: 293, y: 940, width: 842, height: 120 }),
+    s('rect', { class: 'aux', x: 1230, y: 249, width: 187, height: 110 }),
+    s('text', { class: 'aux-t', x: 1323, y: 312 }, '창고'),
+    s('rect', { class: 'aux', x: 1250, y: 1076, width: 167, height: 224 }),
+    s('text', { class: 'aux-t', x: 1333, y: 1196 }, '창고'),
+    s('text', { class: 'aux-t', x: 580, y: 1008 }, '복도 · 입구'),
+    s('text', { class: 'cap', x: 300, y: 1230 }, '5F FLOOR PLAN  1:100'),
+    s('text', { class: 'cap', x: 300, y: 1264 }, '14,275 × 11,300 mm')
+  );
+  for (const r of ROOMS) {
+    const g = s('g', { class: 'room pick free', tabindex: 0, role: 'button', 'data-room': r.id });
+    const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    const st = s('text', { class: 'st', x: cx, y: cy + 16 }, '');
+    const dt = s('text', { class: 'dt', x: cx, y: cy + 48 }, '');
+    g.append(s('rect', { x: r.x, y: r.y, width: r.w, height: r.h }), s('text', { class: 'nm', x: cx, y: cy - 22 }, r.name), st, dt);
+    g.addEventListener('click', () => openRoom(r.id));
+    g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRoom(r.id); } });
+    mapNodes[r.id] = { g, st, dt };
+    m5.append(g);
+  }
+  const m1 = $('#map-1');
+  m1.append(
+    s('path', { class: 'shell', d: 'M729 0H1456V1130H55V378H729Z' }),
+    s('rect', { class: 'hall', x: 1033, y: 13, width: 121, height: 980 }),
+    s('rect', { class: 'hall', x: 529, y: 727, width: 504, height: 119 }),
+    s('rect', { class: 'hall', x: 1033, y: 993, width: 410, height: 124 }),
+    s('text', { class: 'aux-t', x: 1238, y: 1064 }, '로비'),
+    s('rect', { class: 'aux', x: -88, y: 391, width: 130, height: 739 }),
+    s('text', { class: 'aux-t', x: -23, y: 770 }, '발코니'),
+    s('rect', { class: 'aux', x: 1468, y: 143, width: 300, height: 987 }),
+    s('text', { class: 'aux-t', x: 1618, y: 640 }, '외부 가든 01'),
+    s('text', { class: 'cap', x: 67, y: 300 }, '1F FLOOR PLAN  1:100'),
+    s('text', { class: 'cap', x: 67, y: 334 }, '14,410 × 11,100 mm')
+  );
+  for (const [name, x, y, w, hh] of F1) {
+    const lesson = name.startsWith('레슨');
+    const g = s('g', { class: 'room ref' });
+    g.append(s('rect', { x, y, width: w, height: hh }),
+      s('text', { class: 'nm', x: x + w / 2, y: y + hh / 2 + (lesson ? -4 : 12) }, name));
+    if (lesson) g.append(s('text', { class: 'st', x: x + w / 2, y: y + hh / 2 + 32 }, '레슨실'));
+    m1.append(g);
+  }
+}
+
+/* ---------- 시간표 뼈대 ---------- */
+const trackNodes = {};
+let cellW = 40;
+function buildTable() {
+  const tt = $('#tt'), c = S.cfg;
+  tt.textContent = '';
+  const n = Math.ceil((c.close - c.open) / c.slot);
+  cellW = c.slot === 60 ? 64 : 40;
+  tt.style.setProperty('--cw', cellW + 'px');
+  tt.style.setProperty('--n', n);
+  const ht = h('div', { class: 'tt-track' });
+  const perHour = 60 / c.slot;
+  for (let t = c.open; t < c.close; t += 60) {
+    const cell = h('div', { class: 'tt-hour', text: hm(t) });
+    cell.style.width = (cellW * Math.min(perHour, (c.close - t) / c.slot)) + 'px';
+    ht.append(cell);
+  }
+  tt.append(h('div', { class: 'tt-row head' }, h('div', { class: 'tt-label' }, h('small', { text: '방 / 시간' })), ht));
+  for (const r of ROOMS) {
+    const track = h('div', { class: 'tt-track', 'data-room': r.id });
+    trackNodes[r.id] = track;
+    tt.append(h('div', { class: 'tt-row' },
+      h('div', { class: 'tt-label' }, h('b', { text: r.name }), h('small', { text: r.kind === 'grand' ? '그랜드' : '업라이트' })),
+      track));
+  }
+  tt.onclick = e => {
+    const bar = e.target.closest('.tt-bar');
+    if (bar) { openRoom(bar.dataset.room); return; }
+    const cell = e.target.closest('button.tt-cell');
+    if (cell) openRoom(cell.dataset.room, Number(cell.dataset.start));
+  };
+}
+
+/* ---------- 화면 다시 칠하기 (읽기만 함) ---------- */
+function liveState() {
+  if (S.fail) return 'fail';
+  if (S.st.kind === 'demo') return 'demo';
+  if (!S.store || !S.dayLoaded) return S.waiting ? 'waiting' : 'loading';
+  return S.st.live ? 'live' : 'off';
+}
+function paint() {
+  const now = kstNow(), c = S.cfg;
+  const isToday = S.date === now.date, isPast = S.date < now.date;
+  const book = canBook(), admin = isAdmin(), demo = S.st.kind === 'demo';
+
+  $('#d-label').textContent = dateLabel(S.date) + (isToday ? ' · 오늘' : '');
+  $('#d-today').disabled = isToday;
+
+  // 연결 상태와 역할
+  const ls = liveState();
+  $('#live').className = 'chip live-' + ls;
+  $('#live-text').textContent = {
+    loading: '예약 정보를 불러오는 중', live: '실시간 연결됨', demo: '미리 보기',
+    waiting: '아직 불러오지 못했어요', off: '다시 연결하는 중', fail: '연결하지 못했어요'
+  }[ls];
+  const role = $('#role');
+  role.hidden = !S.store || demo;
+  role.textContent = admin ? '관리자' : '학생 화면';
+  $('#demo-role').hidden = !demo;
+  $('#demo-student').setAttribute('aria-pressed', String(!admin));
+  $('#demo-admin').setAttribute('aria-pressed', String(admin));
+  $('#btn-settings').hidden = !admin;
+  const signedIn = S.st.kind === 'firebase' && S.st.email != null;
+  $('#btn-login').hidden = !(S.st.kind === 'firebase' && S.st.ready && !signedIn);
+  $('#btn-logout').hidden = !signedIn;
+
+  // 알림 한 줄
+  let note = '', code = '';
+  if (ls === 'fail') note = '데이터베이스에 연결하지 못했어요. 인터넷 연결을 확인한 뒤 페이지를 새로 고쳐 주세요.';
+  else if (demo) note = '미리 보기예요. 여기서 넣은 예약은 저장되지 않고 화면을 닫으면 사라져요. "예시 학생" 예약은 보기용으로 넣어 둔 것이에요.';
+  else if (ls === 'waiting') note = '예약 정보를 아직 불러오지 못했어요. 연결되면 바로 보여 드려요.';
+  else if (ls === 'off') note = '연결이 잠시 끊겼어요. 지금 보이는 예약은 최신이 아닐 수 있고, 다시 연결되면 바로 바뀌어요.';
+  else if (signedIn && S.st.ready && !admin) { note = '이 계정은 아직 관리자로 등록되지 않았어요. Firebase 콘솔의 Realtime Database에서 admins 아래에 이 값을 이름으로, true를 값으로 추가해 주세요.'; code = S.st.uid || ''; }
+  else if (S.st.authError) note = '예약을 넣을 준비가 안 됐어요. 지금은 보기만 할 수 있어요. (관리자용: Firebase 콘솔의 Authentication에서 "익명" 로그인을 켜 주세요.)';
+  $('#notice').hidden = !note;
+  $('#notice-text').textContent = note;
+  $('#notice-code').hidden = !code;
+  $('#notice-code').textContent = code;
+  $('#notice-copy').hidden = !code;
+
+  // 범례와 안내
+  $('#lg-free').textContent = isToday ? '지금 비어 있음' : '예약 없음';
+  $('#lg-busy-wrap').hidden = !isToday;
+  $('#lg-later').textContent = isToday ? '오늘 뒤에 예약 있음' : '예약 있음';
+  if (!$('#map-5').hidden) {
+    $('#map-hint').textContent = book
+      ? '방을 누르면 그 방의 예약을 보고 새 예약을 넣을 수 있어요.'
+      : '방을 누르면 그 방의 예약 시간을 볼 수 있어요.';
+  }
+  $('#tt-hint').textContent = book
+    ? '빈 칸을 누르면 그 시간으로 예약을 넣어요. 예약된 칸을 누르면 그 방의 예약을 볼 수 있어요.'
+    : '색이 칠해진 칸은 예약된 시간이에요.';
+
+  // 방 상태
+  const free = { grand: 0, upright: 0 }, total = { grand: 0, upright: 0 };
+  let count = 0;
+  for (const r of ROOMS) {
+    const list = roomItems(r.id), node = mapNodes[r.id];
+    let cls = 'free', st = '', dt = '';
+    total[r.kind]++;
+    count += list.length;
+    if (isToday) {
+      const cur = list.find(b => b.s <= now.min && now.min < b.e);
+      const next = list.find(b => b.s > now.min);
+      if (cur) { cls = 'busy'; st = '사용 중'; dt = hm(cur.e) + '까지'; }
+      else if (next) { cls = 'later'; st = '비어 있음'; dt = hm(next.s) + '부터 예약'; free[r.kind]++; }
+      else { st = '비어 있음'; free[r.kind]++; }
+    } else if (list.length) { cls = 'later'; st = '예약 ' + list.length + '건'; dt = hm(list[0].s) + '부터'; }
+    else { st = '예약 없음'; }
+    node.g.setAttribute('class', 'room pick ' + cls);
+    node.g.setAttribute('aria-label', r.name + ', ' + st + (dt ? ', ' + dt : ''));
+    node.st.textContent = st;
+    node.dt.textContent = dt;
+  }
+
+  // 요약
+  const sum = $('#summary');
+  sum.textContent = '';
+  const stat = (label, a, b) => {
+    const v = h('b', null, String(a));
+    if (b != null) v.append(h('i', { text: ' / ' + b }));
+    return h('div', { class: 'stat' }, h('span', { text: label }), v);
+  };
+  if (isToday) sum.append(stat('지금 빈 그랜드', free.grand, total.grand), stat('지금 빈 연습실', free.upright, total.upright), stat('오늘 예약', count + '건'));
+  else sum.append(stat(isPast ? '지난 예약' : '이 날 예약', count + '건'));
+
+  // 시간표
+  const n = Math.ceil((c.close - c.open) / c.slot);
+  for (const r of ROOMS) {
+    const track = trackNodes[r.id], list = roomItems(r.id);
+    track.textContent = '';
+    for (let i = 0; i < n; i++) {
+      const t = c.open + i * c.slot;
+      const past = isPast || (isToday && t + c.slot <= now.min);
+      const cls = 'tt-cell' + (t % 60 !== 0 ? ' half' : '') + (past ? ' past' : '');
+      if (book && !past && !overlaps(list, t, t + c.slot)) {
+        track.append(h('button', { class: cls, type: 'button', tabindex: -1, 'data-room': r.id, 'data-start': t, 'aria-label': r.name + ' ' + hm(t) + ' 예약 넣기' }));
+      } else track.append(h('div', { class: cls }));
+    }
+    for (const b of list) {
+      const a = Math.max(b.s, c.open), z = Math.min(b.e, c.close);
+      if (z <= a) continue;
+      const lb = labelFor(r.id, b);
+      const done = isPast || (isToday && b.e <= now.min);
+      const bar = h('button', { class: 'tt-bar' + (done ? ' done' : isMine(b) ? ' mine' : ''), type: 'button', tabindex: -1, 'data-room': r.id, title: hm(b.s) + '–' + hm(b.e) + ' ' + lb.text, text: lb.text });
+      bar.style.left = ((a - c.open) / c.slot * cellW + 2) + 'px';
+      bar.style.width = Math.max((z - a) / c.slot * cellW - 3, 8) + 'px';
+      track.append(bar);
+    }
+    if (isToday && now.min >= c.open && now.min <= c.close) {
+      const line = h('div', { class: 'tt-now' });
+      line.style.left = ((now.min - c.open) / c.slot * cellW) + 'px';
+      track.append(line);
+    }
+  }
+
+  if (S.sheetRoom) paintRoomSheet(false);
+}
+
+/* ---------- 옆 패널 ---------- */
+function showSheet(id) {
+  $('#shade').hidden = false;
+  for (const k of ['sheet-room', 'sheet-set', 'sheet-login']) $('#' + k).hidden = k !== id;
+}
+function closeSheets() {
+  S.sheetRoom = null;
+  $('#shade').hidden = true;
+  for (const k of ['sheet-room', 'sheet-set', 'sheet-login']) $('#' + k).hidden = true;
+  $('#l-pw').value = '';
+}
+function setMsg(sel, text, kind) {
+  const m = $(sel);
+  m.textContent = text;
+  m.className = 'msg' + (kind ? ' ' + kind : '');
+}
+function openRoom(id, start) {
+  if (!ROOM_BY_ID[id]) return;
+  S.sheetRoom = id;
+  showSheet('sheet-room');
+  setMsg('#f-msg', '');
+  if (!isAdmin() && !$('#f-name').value) $('#f-name').value = remember('elmu-name');
+  paintRoomSheet(true, start);
+  ($('#book-form').hidden ? $('#sheet-room [data-close]') : ($('#f-name').value ? $('#f-submit') : $('#f-name'))).focus();
+}
+function paintRoomSheet(fresh, preferStart) {
+  const r = ROOM_BY_ID[S.sheetRoom], now = kstNow(), c = S.cfg;
+  const list = roomItems(r.id), book = canBook();
+  const isToday = S.date === now.date, isPast = S.date < now.date;
+  $('#sr-title').textContent = r.name;
+  $('#sr-sub').textContent = dateLabel(S.date) + ' · ' + KIND[r.kind];
+
+  const ul = $('#sr-list');
+  const armed = ul.querySelector('[data-armed]');
+  const armedId = armed ? armed.dataset.id : null;
+  ul.textContent = '';
+  if (!list.length) ul.append(h('li', { class: 'empty', text: '아직 예약이 없어요.' }));
+  for (const b of list) {
+    const lb = labelFor(r.id, b);
+    const who = h('div', { class: 'who' }, h('b', { class: 'num', text: hm(b.s) + ' – ' + hm(b.e) }), h('span', { text: lb.text }));
+    if (lb.note) who.append(h('small', { text: lb.note }));
+    const li = h('li', { class: isMine(b) ? 'mine' : '' }, who);
+    const over = isPast || (isToday && b.e <= now.min);
+    if (canCancel(b) && (isAdmin() || !over)) {
+      const btn = h('button', { class: 'btn danger', type: 'button', 'data-id': b.id, text: '예약 취소' });
+      if (armedId === b.id) { btn.dataset.armed = '1'; btn.textContent = '정말 취소할까요?'; }
+      btn.addEventListener('click', () => onCancel(btn, r.id, b));
+      li.append(btn);
+    }
+    ul.append(li);
+  }
+
+  const form = $('#book-form'), ro = $('#sr-readonly');
+  form.hidden = !book || isPast;
+  ro.hidden = !form.hidden;
+  ro.textContent = isPast ? '지난 날짜는 볼 수만 있어요.'
+    : (!S.cfg.studentBooking && !isAdmin()) ? '예약은 학원에 요청해 주세요. 이 화면에서는 예약된 시간만 볼 수 있어요.'
+    : '지금은 예약을 넣을 수 없고, 예약된 시간만 볼 수 있어요.';
+  if (form.hidden) return;
+
+  $('#f-name-label').textContent = isAdmin() ? '학생 이름' : '이름';
+  $('#f-name').placeholder = isAdmin() ? '예약하는 학생 이름' : '내 이름';
+  const selS = $('#f-start'), selL = $('#f-len');
+  if (fresh || document.activeElement !== selS) {
+    const keep = fresh ? preferStart : Number(selS.value);
+    selS.textContent = '';
+    let chosen = null, firstOk = null;
+    for (let t = c.open; t + c.slot <= c.close; t += c.slot) {
+      const past = isToday && t + c.slot <= now.min;
+      const taken = overlaps(list, t, t + c.slot);
+      const o = h('option', { value: t, text: hm(t) + (taken ? ' (예약됨)' : past ? ' (지남)' : '') });
+      o.disabled = past || taken;
+      if (!o.disabled) { if (firstOk == null) firstOk = t; if (t === keep) chosen = t; }
+      selS.append(o);
+    }
+    if (chosen == null) chosen = firstOk;
+    if (chosen != null) selS.value = String(chosen);
+  }
+  if (fresh || document.activeElement !== selL) fillLen(fresh ? null : Number(selL.value));
+  const anyFree = [...selS.options].some(o => !o.disabled);
+  $('#f-submit').disabled = S.pending || !anyFree || !selL.options.length;
+  if (!anyFree && !S.pending) setMsg('#f-msg', '이 날은 남은 빈 시간이 없어요.');
+}
+function fillLen(keep) {
+  const c = S.cfg, list = roomItems(S.sheetRoom), selS = $('#f-start'), selL = $('#f-len');
+  selL.textContent = '';
+  const opt = selS.options[selS.selectedIndex];
+  if (!opt || opt.disabled) return;
+  const start = Number(selS.value);
+  const lens = [];
+  for (let len = c.slot; start + len <= c.close && (c.max === 0 || len <= c.max); len += c.slot) {
+    if (overlaps(list, start, start + len)) break;
+    lens.push(len);
+    selL.append(h('option', { value: len, text: lenLabel(len) + ' (' + hm(start + len) + '까지)' }));
+  }
+  if (!lens.length) return;
+  selL.value = String(lens.includes(keep) ? keep : (lens.includes(60) ? 60 : lens[lens.length - 1]));
+}
+
+/* ---------- 예약 넣기와 취소 ---------- */
+function errText(e) {
+  const code = e && e.code;
+  if (code === 'taken') return '방금 이 시간에 다른 예약이 먼저 들어왔어요. 시간을 다시 골라 주세요.';
+  if (code === 'denied') return '이 예약은 지금 계정으로 바꿀 수 없어요.';
+  if (code === 'offline') return '연결이 끊겨 있어요. 다시 연결되면 눌러 주세요.';
+  if (code === 'slow') return '연결이 느려서 저장됐는지 확인하지 못했어요. 잠시 뒤 시간표에 나타나는지 봐 주세요.';
+  if (code === 'noauth') return '아직 준비 중이에요. 잠시 뒤 다시 눌러 주세요.';
+  return '저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.';
+}
+async function onSubmit(ev) {
+  ev.preventDefault();
+  if (S.pending || !canBook() || !S.sheetRoom) return;
+  const roomId = S.sheetRoom, date = S.date, c = S.cfg, now = kstNow();
+  const start = Number($('#f-start').value), len = Number($('#f-len').value);
+  const name = $('#f-name').value.trim().slice(0, 30), note = $('#f-note').value.trim().slice(0, 60);
+  if (!name) { setMsg('#f-msg', '이름을 적어 주세요.', 'err'); $('#f-name').focus(); return; }
+  if (!Number.isFinite(start) || !Number.isFinite(len) || len <= 0) { setMsg('#f-msg', '시작 시간과 이용 시간을 골라 주세요.', 'err'); return; }
+  const end = start + len;
+  if (start < c.open || end > c.close || (c.max > 0 && len > c.max)) { setMsg('#f-msg', '운영 시간 안에서 골라 주세요.', 'err'); return; }
+  if (date < now.date || (date === now.date && end <= now.min)) { setMsg('#f-msg', '이미 지난 시간이에요.', 'err'); return; }
+  if (overlaps(roomItems(roomId), start, end)) { setMsg('#f-msg', '이 시간에는 이미 예약이 있어요. 시간을 다시 골라 주세요.', 'err'); return; }
+  S.pending = true;
+  $('#f-submit').disabled = true;
+  setMsg('#f-msg', '저장하는 중이에요.');
+  let done = '', failed = null;
+  try {
+    await S.store.book(date, roomId, start, end, name, note);
+    if (!isAdmin()) remember('elmu-name', name); else $('#f-name').value = '';
+    $('#f-note').value = '';
+    done = hm(start) + ' – ' + hm(end) + ' 예약했어요.';
+  } catch (e) { failed = e; }
+  S.pending = false;
+  paint();
+  if (S.sheetRoom === roomId) paintRoomSheet(true);
+  if (failed) setMsg('#f-msg', errText(failed), 'err'); else setMsg('#f-msg', done, 'ok');
+}
+async function onCancel(btn, roomId, booking) {
+  if (S.pending || !canCancel(booking)) return;
+  if (!btn.dataset.armed) {
+    btn.dataset.armed = '1';
+    btn.textContent = '정말 취소할까요?';
+    setTimeout(() => { if (btn.isConnected && btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '예약 취소'; } }, 4000);
+    return;
+  }
+  S.pending = true;
+  btn.disabled = true;
+  let failed = null;
+  try { await S.store.cancel(S.date, roomId, booking); } catch (e) { failed = e; }
+  S.pending = false;
+  paint();
+  if (S.sheetRoom === roomId) paintRoomSheet(true);
+  if (failed) setMsg('#f-msg', errText(failed), 'err'); else setMsg('#f-msg', '예약을 취소했어요.', 'ok');
+}
+
+/* ---------- 운영 설정 ---------- */
+function openSettings() {
+  const c = S.cfg, so = $('#s-open'), sc = $('#s-close');
+  so.textContent = ''; sc.textContent = '';
+  for (let t = 300; t <= 780; t += 60) so.append(h('option', { value: t, text: hm(t) }));
+  for (let t = 900; t <= 1440; t += 60) sc.append(h('option', { value: t, text: t === 1440 ? '24:00' : hm(t) }));
+  const pick = (sel, v, text) => { if (![...sel.options].some(o => Number(o.value) === v)) sel.append(h('option', { value: v, text })); sel.value = String(v); };
+  pick(so, c.open, hm(c.open)); pick(sc, c.close, hm(c.close));
+  $('#s-slot').value = String(c.slot);
+  pick($('#s-max'), c.max, lenLabel(c.max));
+  $('#s-student').checked = c.studentBooking;
+  $('#s-names').checked = c.showNames;
+  setMsg('#s-msg', '');
+  S.sheetRoom = null;
+  showSheet('sheet-set');
+  so.focus();
+}
+async function onSaveSettings(ev) {
+  ev.preventDefault();
+  if (S.pending || !S.store || !isAdmin()) return;
+  const next = {
+    open: Number($('#s-open').value), close: Number($('#s-close').value),
+    slot: Number($('#s-slot').value), max: Number($('#s-max').value),
+    studentBooking: $('#s-student').checked, showNames: $('#s-names').checked
+  };
+  if (!(next.close > next.open)) { setMsg('#s-msg', '닫는 시간이 여는 시간보다 늦어야 해요.', 'err'); return; }
+  S.pending = true;
+  $('#s-submit').disabled = true;
+  try {
+    await S.store.saveSettings(next);
+    setMsg('#s-msg', '설정을 저장했어요.', 'ok');
+  } catch (e) {
+    setMsg('#s-msg', e && e.code === 'denied' ? '관리자 계정만 설정을 바꿀 수 있어요.' : errText(e), 'err');
+  }
+  S.pending = false;
+  $('#s-submit').disabled = false;
+  paint();
+}
+
+/* ---------- 관리자 로그인 ---------- */
+function openLogin() {
+  setMsg('#l-msg', '');
+  S.sheetRoom = null;
+  showSheet('sheet-login');
+  $('#l-email').focus();
+}
+async function onLogin(ev) {
+  ev.preventDefault();
+  const email = $('#l-email').value.trim(), pw = $('#l-pw').value;
+  if (!email || !pw) { setMsg('#l-msg', '이메일과 비밀번호를 적어 주세요.', 'err'); return; }
+  $('#l-submit').disabled = true;
+  setMsg('#l-msg', '로그인하는 중이에요.');
+  try {
+    await S.store.signIn(email, pw);
+    closeSheets();
+  } catch (e) {
+    setMsg('#l-msg', '로그인하지 못했어요. 이메일과 비밀번호를 다시 확인해 주세요.', 'err');
+  }
+  $('#l-submit').disabled = false;
+}
+
+/* ---------- 실시간 구독 ---------- */
+let stopDay = null, stopNames = null, namesKey = '', loadTimer = null;
+function watchDay() {
+  if (stopDay) stopDay();
+  S.items = {}; S.dayLoaded = false; S.waiting = false;
+  clearTimeout(loadTimer);
+  loadTimer = setTimeout(() => { if (!S.dayLoaded) { S.waiting = true; paint(); } }, 10000);
+  const date = S.date;
+  stopDay = S.store.watchDay(date, items => {
+    if (date !== S.date) return;
+    S.items = items; S.dayLoaded = true; S.waiting = false;
+    clearTimeout(loadTimer);
+    paint();
+  }, () => { S.waiting = true; paint(); });
+  namesKey = '';
+  watchNames();
+}
+/* 이름은 볼 수 있는 사람이 바뀔 때마다 다시 듣는다: 날짜, 로그인한 사람, 관리자 여부, 이름 보이기 설정 */
+function watchNames() {
+  const key = [S.date, S.st.uid, isAdmin(), S.cfg.showNames].join('|');
+  if (key === namesKey) return;
+  namesKey = key;
+  if (stopNames) { stopNames(); stopNames = null; }
+  S.names = {};
+  if (!S.st.uid || !seesNames()) return;
+  const date = S.date;
+  stopNames = S.store.watchNames(date, names => { if (date === S.date) { S.names = names || {}; paint(); } });
+}
+function setDate(d) {
+  S.date = d;
+  if (!$('#shade').hidden) closeSheets();
+  if (S.store) watchDay();
+  paint();
+}
+function useStore(store) {
+  S.store = store;
+  store.subscribe(st => { S.st = st; watchNames(); paint(); });
+  store.watchSettings(v => {
+    const next = validCfg(v);
+    const rebuild = ['open', 'close', 'slot'].some(k => next[k] !== S.cfg[k]);
+    S.cfg = next;
+    if (rebuild) buildTable();
+    watchNames();
+    paint();
+  });
+  watchDay();
+}
+
+/* ---------- 시작 ---------- */
+function wire() {
+  $('#d-prev').addEventListener('click', () => setDate(addDays(S.date, -1)));
+  $('#d-next').addEventListener('click', () => setDate(addDays(S.date, 1)));
+  $('#d-today').addEventListener('click', () => setDate(kstNow().date));
+  $('#btn-settings').addEventListener('click', openSettings);
+  $('#btn-login').addEventListener('click', openLogin);
+  $('#btn-logout').addEventListener('click', () => { if (S.store) S.store.signOut(); });
+  $('#demo-student').addEventListener('click', () => { if (S.store && S.store.setRole) S.store.setRole('student'); });
+  $('#demo-admin').addEventListener('click', () => { if (S.store && S.store.setRole) S.store.setRole('admin'); });
+  $('#notice-copy').addEventListener('click', () => {
+    const text = $('#notice-code').textContent;
+    try { navigator.clipboard.writeText(text).then(() => { $('#notice-copy').textContent = '복사했어요'; }, () => {}); } catch (e) { /* 복사가 막히면 직접 고를 수 있다 */ }
+  });
+  $('#book-form').addEventListener('submit', onSubmit);
+  $('#set-form').addEventListener('submit', onSaveSettings);
+  $('#login-form').addEventListener('submit', onLogin);
+  $('#f-start').addEventListener('change', () => {
+    fillLen(Number($('#f-len').value));
+    $('#f-submit').disabled = S.pending || !$('#f-len').options.length;
+    setMsg('#f-msg', '');
+  });
+  $('#shade').addEventListener('click', e => { if (e.target === e.currentTarget || e.target.closest('[data-close]')) closeSheets(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#shade').hidden) closeSheets(); });
+  const tabs = { 5: $('#tab-5'), 1: $('#tab-1') };
+  const showFloor = f => {
+    for (const k in tabs) tabs[k].setAttribute('aria-selected', String(k === f));
+    $('#map-5').hidden = f !== '5';
+    $('#map-1').hidden = f !== '1';
+    $('#legend').hidden = f !== '5';
+    if (f === '1') $('#map-hint').textContent = '1층은 선생님이 쓰는 레슨실이라 지금은 예약을 받지 않고 위치만 보여 드려요.';
+    else paint();
+  };
+  tabs[5].addEventListener('click', () => showFloor('5'));
+  tabs[1].addEventListener('click', () => showFloor('1'));
+}
+async function loadFirebase(config) {
+  /* 시험할 때는 가짜 Firebase를 끼워 넣는다 */
+  if (window.ELMU_FIREBASE_SDK) return Store.makeFirebaseStore(window.ELMU_FIREBASE_SDK, config);
+  const base = 'https://www.gstatic.com/firebasejs/' + FIREBASE_VERSION + '/';
+  const [a, d, u] = await Promise.all([
+    import(base + 'firebase-app.js'), import(base + 'firebase-database.js'), import(base + 'firebase-auth.js')
+  ]);
+  return Store.makeFirebaseStore(Object.assign({}, a, d, u), config);
+}
+async function start() {
+  buildMaps();
+  buildTable();
+  wire();
+  paint();
+  setInterval(paint, 30000);
+  const config = window.ELMU_FIREBASE_CONFIG;
+  if (config && config.apiKey && config.databaseURL) {
+    try { useStore(await loadFirebase(config)); }
+    catch (e) { S.fail = true; paint(); }
+  } else {
+    const now = kstNow();
+    useStore(Store.makeDemoStore(now.date, now.min));
+  }
+}
+start();
+})();
