@@ -188,7 +188,7 @@ function buildMaps() {
     const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
     const st = s('text', { class: 'st', x: cx, y: cy + 16 }, '');
     const dt = s('text', { class: 'dt', x: cx, y: cy + 48 }, '');
-    g.append(s('rect', { x: r.x, y: r.y, width: r.w, height: r.h }), s('text', { class: 'nm', x: cx, y: cy - 22 }, r.name), st, dt);
+    g.append(s('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 16 }), s('text', { class: 'nm', x: cx, y: cy - 22 }, r.name), st, dt);
     g.addEventListener('click', () => openRoom(r.id));
     g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRoom(r.id); } });
     mapNodes[r.id] = { g, st, dt };
@@ -211,7 +211,7 @@ function buildMaps() {
   for (const [name, x, y, w, hh] of F1) {
     const lesson = name.startsWith('레슨');
     const g = s('g', { class: 'room ref' });
-    g.append(s('rect', { x, y, width: w, height: hh }),
+    g.append(s('rect', { x, y, width: w, height: hh, rx: 16 }),
       s('text', { class: 'nm', x: x + w / 2, y: y + hh / 2 + (lesson ? -4 : 12) }, name));
     if (lesson) g.append(s('text', { class: 'st', x: x + w / 2, y: y + hh / 2 + 32 }, '레슨실'));
     m1.append(g);
@@ -1015,7 +1015,7 @@ async function loadFirebase(config) {
 function dressPage() {
   if (!ADMIN_PAGE) return;
   document.title = '엘뮤 뮤직 연습실 예약 · 관리자';
-  $('#brand-tag').textContent = 'E·L MU MUSIC · 관리자용';
+  $('#brand-tag').textContent = '관리자용';
   $('#l-id-label').textContent = '관리자 이메일';
   $('#l-id').setAttribute('inputmode', 'email');
 }
