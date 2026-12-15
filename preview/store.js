@@ -1,0 +1,414 @@
+/* 엘뮤 뮤직 연습실 예약 · 저장소
+ * 예약을 어디에 두고 어떻게 읽고 쓰는지만 다룬다. 화면 코드는 app.js.
+ *
+ * 데이터 모양 (Firebase Realtime Database)
+ *   settings                      운영 시간과 스위치
+ *   admins/{uid}: true            관리자 목록 (콘솔에서만 넣는다)
+ *   users/{uid}                   가입한 학생 { id, name, at }
+ *   slots/{날짜}/{방}/{HHMM}      30분 한 칸 = 노드 하나 { b, u, s, e, p }
+ *                                 p: true 는 학생이 신청하고 관리자 승인을 기다리는 칸.
+ *                                 관리자가 승인하면 p가 빠진다. p가 없는 칸은 확정된 예약.
+ *   names/{날짜}/{방}/{HHMM}      예약 첫 칸에만 { u, name, note }
+ * 30분 한 칸이 노드 하나라서, 이미 있는 칸에는 규칙이 쓰기를 막는다.
+ * 여러 칸을 한 번에 쓰므로 한 칸이라도 겹치면 예약 전체가 들어가지 않는다.
+ *
+ * 학생 계정
+ *   학생은 아이디와 비밀번호로 가입한다. Firebase 로그인은 이메일 꼴만 받으므로
+ *   아이디 뒤에 "@프로젝트 주소"를 붙여서 넘긴다. 실제로 메일이 오가는 주소가 아니다.
+ *   비밀번호는 Firebase 로그인이 맡고, 데이터베이스에는 넣지 않는다.
+ */
+(function (root) {
+  'use strict';
+
+  var STEP = 30;
+  var ROOM_IDS = ['g01', 'g02', 'g03', 'g04', 'g05', 'g06',
+    'p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p10', 'p11'];
+
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function hhmm(m) { return pad(Math.floor(m / 60)) + pad(m % 60); }
+  function toMin(k) { return Number(k.slice(0, 2)) * 60 + Number(k.slice(2)); }
+  function slotKeys(s, e) {
+    var out = [];
+    for (var t = s; t < e; t += STEP) out.push(hhmm(t));
+    return out;
+  }
+  function newId() {
+    try {
+      if (root.crypto && root.crypto.randomUUID) return root.crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+    } catch (e) { /* 아래로 */ }
+    return Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+  }
+  function err(code) { var e = new Error(code); e.code = code; return e; }
+
+  var ID_RE = /^[a-z0-9]{4,20}$/;
+  function normId(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
+  function validId(v) { return ID_RE.test(v); }
+  function studentDomain(config) { return String((config && config.authDomain) || 'students.invalid').toLowerCase(); }
+  /* Firebase 로그인 오류를 화면에서 쓰는 짧은 이름으로 바꾼다 */
+  function authCode(e, fallback) {
+    var c = String((e && e.code) || '');
+    if (c.indexOf('email-already-in-use') !== -1) return 'idtaken';
+    if (c.indexOf('weak-password') !== -1 || c.indexOf('password-does-not-meet') !== -1) return 'weakpw';
+    if (c.indexOf('invalid-email') !== -1) return 'badid';
+    if (c.indexOf('network-request-failed') !== -1) return 'offline';
+    if (c.indexOf('too-many-requests') !== -1) return 'toomany';
+    if (c.indexOf('operation-not-allowed') !== -1 || c.indexOf('admin-restricted') !== -1) return 'nosignup';
+    return fallback;
+  }
+  function userList(tree) {
+    var out = [];
+    if (!tree || typeof tree !== 'object') return out;
+    Object.keys(tree).forEach(function (uid) {
+      var v = tree[uid];
+      if (!v || typeof v !== 'object' || !v.name) return;
+      out.push({ uid: uid, id: String(v.id || ''), name: String(v.name), at: typeof v.at === 'number' ? v.at : 0, ok: v.ok === true });
+    });
+    out.sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : (a.id < b.id ? -1 : 1); });
+    return out;
+  }
+
+  /* slots/{날짜} 한 덩어리를 방별 예약 목록으로 묶는다.
+   * 칸에 적힌 s, e는 믿지 않고, 같은 예약 번호가 이어진 칸으로 길이를 센다. */
+  function groupDay(tree) {
+    var out = {};
+    if (!tree || typeof tree !== 'object') return out;
+    ROOM_IDS.forEach(function (room) {
+      var cells = tree[room];
+      if (!cells || typeof cells !== 'object') return;
+      var keys = Object.keys(cells).filter(function (k) { return /^([01][0-9]|2[0-3])(00|30)$/.test(k) && cells[k]; }).sort();
+      var list = [], cur = null;
+      keys.forEach(function (k) {
+        var c = cells[k], t = toMin(k);
+        var pend = c.p === true;
+        if (cur && cur.id === String(c.b || '') && cur.u === String(c.u || '') && cur.p === pend && cur.e === t) { cur.e = t + STEP; cur.keys.push(k); }
+        else { cur = { id: String(c.b || ''), u: String(c.u || ''), s: t, e: t + STEP, keys: [k], p: pend }; list.push(cur); }
+      });
+      if (list.length) out[room] = list;
+    });
+    return out;
+  }
+  function overlaps(list, a, b) {
+    return (list || []).some(function (x) { return x.s < b && a < x.e; });
+  }
+  /* 그 날짜에 이 사람이 넣은 신청이나 예약 하나를 찾는다. 학생은 하루에 한 번만 신청한다. */
+  function ownOnDay(dayTree, uid) {
+    if (!uid) return null;
+    var g = groupDay(dayTree), found = null;
+    ROOM_IDS.forEach(function (room) {
+      (g[room] || []).forEach(function (b) { if (!found && b.u === uid) found = { room: room, s: b.s, e: b.e, p: b.p }; });
+    });
+    return found;
+  }
+  /* slots 를 날짜째로 받은 덩어리를 { 날짜: { 방: [예약] } } 로 묶는다 */
+  function groupDays(tree) {
+    var out = {};
+    if (!tree || typeof tree !== 'object') return out;
+    Object.keys(tree).forEach(function (d) {
+      if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d)) return;
+      var g = groupDay(tree[d]);
+      if (Object.keys(g).length) out[d] = g;
+    });
+    return out;
+  }
+
+  /* ---------- Firebase 저장소 ----------
+   * fb: Firebase 모듈 함수들 (app, database, auth를 합친 것)
+   * config: Firebase 콘솔의 웹 앱 설정
+   * hooks.onInit(db, auth): 시험할 때 에뮬레이터를 붙이는 자리 */
+  function makeFirebaseStore(fb, config, hooks) {
+    var app = fb.initializeApp(config);
+    var db = fb.getDatabase(app);
+    var auth = fb.getAuth(app);
+    if (hooks && hooks.onInit) hooks.onInit(db, auth);
+
+    var domain = studentDomain(config);
+    var st = { kind: 'firebase', ready: false, live: false, uid: null, isAdmin: false, email: null,
+      account: false, student: false, loginId: null, profile: null, joining: false };
+    var subs = [];
+    var stopAdmin = null, stopProfile = null;
+    function emit() { subs.slice().forEach(function (f) { f(Object.assign({}, st)); }); }
+
+    fb.onValue(fb.ref(db, '.info/connected'), function (snap) { st.live = snap.val() === true; emit(); });
+
+    fb.onAuthStateChanged(auth, function (user) {
+      if (stopAdmin) { stopAdmin(); stopAdmin = null; }
+      if (stopProfile) { stopProfile(); stopProfile = null; }
+      st.uid = null; st.isAdmin = false; st.email = null;
+      st.account = false; st.student = false; st.loginId = null; st.profile = null;
+      if (user && user.isAnonymous) {
+        /* 예전 버전이 남긴 이름 없는 방문자 로그인은 이제 쓰지 않는다 */
+        fb.signOut(auth).catch(function () { st.ready = true; emit(); });
+        return;
+      }
+      if (!user) { st.ready = true; emit(); return; }
+      var mail = String(user.email || '').toLowerCase(), cut = mail.lastIndexOf('@');
+      st.uid = user.uid; st.email = mail; st.account = true;
+      st.student = cut > 0 && mail.slice(cut + 1) === domain && validId(mail.slice(0, cut));
+      st.loginId = st.student ? mail.slice(0, cut) : null;
+      st.ready = false;
+      var got = { admin: false, profile: false };
+      function settle() { st.ready = got.admin && got.profile; emit(); }
+      emit();
+      stopAdmin = fb.onValue(fb.ref(db, 'admins/' + user.uid), function (s) {
+        st.isAdmin = s.val() === true; got.admin = true; settle();
+      }, function () { st.isAdmin = false; got.admin = true; settle(); });
+      stopProfile = fb.onValue(fb.ref(db, 'users/' + user.uid), function (s) {
+        var v = s.val();
+        /* ok 는 관리자가 가입을 승인했다는 표시다. 관리자만 적을 수 있다. */
+        st.profile = (v && typeof v === 'object' && v.name) ? { id: String(v.id || ''), name: String(v.name), ok: v.ok === true } : null;
+        got.profile = true; settle();
+      }, function () { st.profile = null; got.profile = true; settle(); });
+    });
+
+    function withTimeout(p, ms) {
+      return new Promise(function (resolve, reject) {
+        var t = setTimeout(function () { reject(err('slow')); }, ms);
+        p.then(function (v) { clearTimeout(t); resolve(v); }, function (e) { clearTimeout(t); reject(e); });
+      });
+    }
+    function denied(e) {
+      var c = String((e && (e.code || e.message)) || '').toLowerCase();
+      return c.indexOf('permission') !== -1;
+    }
+
+    return {
+      kind: 'firebase',
+      subscribe: function (cb) {
+        subs.push(cb); cb(Object.assign({}, st));
+        return function () { subs = subs.filter(function (f) { return f !== cb; }); };
+      },
+      watchSettings: function (cb) {
+        return fb.onValue(fb.ref(db, 'settings'), function (s) { cb(s.val() || null); }, function () { cb(null); });
+      },
+      watchDay: function (date, cb, onError) {
+        return fb.onValue(fb.ref(db, 'slots/' + date), function (s) { cb(groupDay(s.val())); },
+          function (e) { if (onError) onError(e); });
+      },
+      /* 이름은 관리자이거나 "이름 보이기"가 켜져 있을 때만 읽힌다. 막히면 빈 값을 준다. */
+      watchNames: function (date, cb) {
+        return fb.onValue(fb.ref(db, 'names/' + date), function (s) { cb(s.val() || {}); }, function () { cb({}); });
+      },
+      book: function (date, room, s, e, name, note) {
+        if (!st.uid) return Promise.reject(err('noauth'));
+        if (!st.live) return Promise.reject(err('offline'));
+        var keys = slotKeys(s, e), id = newId(), upd = {};
+        /* 학생이 넣으면 승인 대기로 들어가고, 관리자가 넣으면 바로 확정이다 */
+        var pend = !st.isAdmin;
+        keys.forEach(function (k) {
+          var rec = { b: id, u: st.uid, s: s, e: e };
+          if (pend) rec.p = true;
+          upd['slots/' + date + '/' + room + '/' + k] = rec;
+        });
+        upd['names/' + date + '/' + room + '/' + keys[0]] = { u: st.uid, name: name, note: note || '' };
+        /* 학생은 하루에 한 번만: 넣기 전에 그 날짜를 한 번 읽어 자기 신청이 있는지 본다 */
+        var first = pend
+          ? withTimeout(fb.get(fb.ref(db, 'slots/' + date)), 12000).then(function (snap) {
+              if (ownOnDay(snap.val(), st.uid)) throw err('daily');
+            }, function (e0) { throw (e0 && e0.code === 'slow') ? e0 : err('failed'); })
+          : Promise.resolve();
+        return first.then(function () { return withTimeout(fb.update(fb.ref(db), upd), 12000); }).then(function () { return id; }, function (e2) {
+          if (e2 && e2.code === 'daily') throw e2;
+          if (!denied(e2)) throw (e2 && e2.code === 'slow') ? e2 : err('failed');
+          /* 막힌 까닭을 가린다: 그 사이 누가 먼저 잡았는지, 아니면 권한이 없는지 */
+          return fb.get(fb.ref(db, 'slots/' + date + '/' + room)).then(function (snap) {
+            var tree = {}; tree[room] = snap.val();
+            throw err(overlaps(groupDay(tree)[room], s, e) ? 'taken' : 'denied');
+          }, function () { throw err('denied'); });
+        });
+      },
+      cancel: function (date, room, booking) {
+        if (!st.uid) return Promise.reject(err('noauth'));
+        if (!st.live) return Promise.reject(err('offline'));
+        var upd = {};
+        booking.keys.forEach(function (k) { upd['slots/' + date + '/' + room + '/' + k] = null; });
+        upd['names/' + date + '/' + room + '/' + booking.keys[0]] = null;
+        return withTimeout(fb.update(fb.ref(db), upd), 12000).catch(function (e2) {
+          if (denied(e2)) throw err('denied');
+          throw (e2 && e2.code === 'slow') ? e2 : err('failed');
+        });
+      },
+      /* 관리자 승인: 같은 예약 번호와 같은 학생인 칸에서 p만 뺀다.
+       * 그 사이 신청이 취소됐거나 다른 신청으로 바뀌었으면 규칙이 막고, 'gone'으로 알린다. */
+      approve: function (date, room, booking) {
+        if (!st.uid) return Promise.reject(err('noauth'));
+        if (!st.live) return Promise.reject(err('offline'));
+        var upd = {};
+        booking.keys.forEach(function (k) {
+          upd['slots/' + date + '/' + room + '/' + k] = { b: booking.id, u: booking.u, s: booking.s, e: booking.e };
+        });
+        return withTimeout(fb.update(fb.ref(db), upd), 12000).catch(function (e2) {
+          if (denied(e2)) throw err(st.isAdmin ? 'gone' : 'denied');
+          throw (e2 && e2.code === 'slow') ? e2 : err('failed');
+        });
+      },
+      /* 오늘부터의 예약을 날짜째로 듣는다. 관리자와 가입한 학생만 읽힌다. 막히면 null을 준다. */
+      watchFrom: function (fromDate, cb) {
+        var q = fb.query(fb.ref(db, 'slots'), fb.orderByKey(), fb.startAt(fromDate));
+        return fb.onValue(q, function (s) { cb(groupDays(s.val())); }, function () { cb(null); });
+      },
+      /* 관리자만 읽힌다. 막히면 빈 값을 준다. */
+      watchNamesFrom: function (fromDate, cb) {
+        var q = fb.query(fb.ref(db, 'names'), fb.orderByKey(), fb.startAt(fromDate));
+        return fb.onValue(q, function (s) { cb(s.val() || {}); }, function () { cb({}); });
+      },
+      saveSettings: function (v) {
+        if (!st.live) return Promise.reject(err('offline'));
+        return withTimeout(fb.set(fb.ref(db, 'settings'), v), 12000).catch(function (e2) {
+          if (denied(e2)) throw err('denied');
+          throw (e2 && e2.code === 'slow') ? e2 : err('failed');
+        });
+      },
+      /* 관리자만 읽힌다. 막히면 null을 준다. */
+      watchUsers: function (cb) {
+        return fb.onValue(fb.ref(db, 'users'), function (s) { cb(userList(s.val())); }, function () { cb(null); });
+      },
+      removeUser: function (uid) {
+        if (!st.live) return Promise.reject(err('offline'));
+        return withTimeout(fb.set(fb.ref(db, 'users/' + uid), null), 12000).catch(function (e2) {
+          if (denied(e2)) throw err('denied');
+          throw (e2 && e2.code === 'slow') ? e2 : err('failed');
+        });
+      },
+      /* 가입 승인: 그 학생 기록에 ok 만 적는다. 그 사이 기록이 지워졌으면 규칙이 막고, 'gone'으로 알린다. */
+      approveUser: function (uid) {
+        if (!st.live) return Promise.reject(err('offline'));
+        return withTimeout(fb.set(fb.ref(db, 'users/' + uid + '/ok'), true), 12000).catch(function (e2) {
+          if (denied(e2)) throw err(st.isAdmin ? 'gone' : 'denied');
+          throw (e2 && e2.code === 'slow') ? e2 : err('failed');
+        });
+      },
+      /* 학생 가입: 계정을 만들고 바로 이름을 적어 둔다.
+       * 계정은 만들어졌는데 이름을 적지 못하면 'noprofile'로 알리고, 화면이 이름만 다시 받는다. */
+      signUp: function (id, password, name) {
+        id = normId(id);
+        if (!validId(id)) return Promise.reject(err('badid'));
+        st.joining = true; emit();
+        function end() { st.joining = false; emit(); }
+        return fb.createUserWithEmailAndPassword(auth, id + '@' + domain, password).then(function (cred) {
+          var rec = { id: id, name: name, at: fb.serverTimestamp() };
+          return withTimeout(fb.set(fb.ref(db, 'users/' + cred.user.uid), rec), 12000).then(end, function () {
+            end(); throw err('noprofile');
+          });
+        }, function (e) { end(); throw err(authCode(e, 'failed')); });
+      },
+      saveProfile: function (name) {
+        if (!st.uid || !st.loginId) return Promise.reject(err('noauth'));
+        if (!st.live) return Promise.reject(err('offline'));
+        var rec = { id: st.loginId, name: name, at: fb.serverTimestamp() };
+        return withTimeout(fb.set(fb.ref(db, 'users/' + st.uid), rec), 12000).catch(function (e2) {
+          if (denied(e2)) throw err('denied');
+          throw (e2 && e2.code === 'slow') ? e2 : err('failed');
+        });
+      },
+      /* 학생은 아이디, 관리자는 이메일 주소로 로그인한다 */
+      signIn: function (who, password) {
+        var v = String(who == null ? '' : who).trim(), email;
+        if (v.indexOf('@') !== -1) email = v;
+        else { v = normId(v); if (!validId(v)) return Promise.reject(err('badlogin')); email = v + '@' + domain; }
+        return fb.signInWithEmailAndPassword(auth, email, password).catch(function (e) { throw err(authCode(e, 'badlogin')); });
+      },
+      signOut: function () { return fb.signOut(auth); }
+    };
+  }
+
+  /* ---------- 미리 보기 저장소 ----------
+   * 데이터베이스를 아직 연결하지 않았을 때 쓴다. 이 브라우저 안에서만 돌고 저장되지 않는다. */
+  function makeDemoStore(todayDate, nowMin) {
+    var st = { kind: 'demo', ready: true, live: true, uid: 'demo-me', isAdmin: false, email: null,
+      account: true, student: true, loginId: 'preview', profile: { id: 'preview', name: '미리 보기 학생', ok: true }, joining: false };
+    var people = { 'demo-me': { id: 'preview', name: '미리 보기 학생', at: 0, ok: true }, 'demo-other': { id: 'sample01', name: '예시 학생 가', at: 0, ok: true },
+      'demo-wait': { id: 'sample02', name: '예시 학생 바', at: 0 } };
+    var userSubs = [];
+    var subs = [], settings = null, days = {}, names = {};
+    var setSubs = [], daySubs = [], nameSubs = [], fromSubs = [], nameFromSubs = [];
+    function fromTree(src, fromDate) {
+      var out = {};
+      Object.keys(src).forEach(function (d) { if (d >= fromDate) out[d] = src[d]; });
+      return JSON.parse(JSON.stringify(out));
+    }
+    function emit() { subs.slice().forEach(function (f) { f(Object.assign({}, st)); }); }
+    function fire() {
+      setSubs.forEach(function (f) { f(settings ? Object.assign({}, settings) : null); });
+      daySubs.forEach(function (w) { w.cb(groupDay(days[w.date])); });
+      nameSubs.forEach(function (w) { w.cb(JSON.parse(JSON.stringify(names[w.date] || {}))); });
+      userSubs.forEach(function (f) { f(userList(people)); });
+      fromSubs.forEach(function (w) { w.cb(groupDays(fromTree(days, w.date))); });
+      nameFromSubs.forEach(function (w) { w.cb(fromTree(names, w.date)); });
+    }
+    function put(date, room, s, e, uid, name, note, pend) {
+      var id = newId(), keys = slotKeys(s, e);
+      days[date] = days[date] || {}; days[date][room] = days[date][room] || {};
+      keys.forEach(function (k) {
+        var rec = { b: id, u: uid, s: s, e: e };
+        if (pend) rec.p = true;
+        days[date][room][k] = rec;
+      });
+      names[date] = names[date] || {}; names[date][room] = names[date][room] || {};
+      names[date][room][keys[0]] = { u: uid, name: name, note: note || '' };
+      return id;
+    }
+    /* 예시 예약: 지금 시각 언저리에 몇 개 */
+    var base = Math.min(Math.max(Math.floor((nowMin || 780) / 60) * 60, 600), 1140);
+    put(todayDate, 'g01', base - 60, base + 60, 'demo-other', '예시 학생 가', '예시 예약');
+    put(todayDate, 'g03', base + 60, base + 120, 'demo-other', '예시 학생 나', '예시 예약');
+    put(todayDate, 'p02', base, base + 90, 'demo-other', '예시 학생 다', '예시 예약');
+    put(todayDate, 'p07', base - 30, base + 30, 'demo-other', '예시 학생 라', '예시 예약');
+    put(todayDate, 'p10', base + 120, base + 180, 'demo-other', '예시 학생 마', '예시 신청', true);
+
+    function later(fn) { return new Promise(function (resolve, reject) { setTimeout(function () { try { resolve(fn()); } catch (e) { reject(e); } }, 120); }); }
+    return {
+      kind: 'demo',
+      setRole: function (role) { st.isAdmin = role === 'admin'; emit(); },
+      subscribe: function (cb) { subs.push(cb); cb(Object.assign({}, st)); return function () { subs = subs.filter(function (f) { return f !== cb; }); }; },
+      watchSettings: function (cb) { setSubs.push(cb); cb(settings); return function () { setSubs = setSubs.filter(function (f) { return f !== cb; }); }; },
+      watchDay: function (date, cb) { var w = { date: date, cb: cb }; daySubs.push(w); cb(groupDay(days[date])); return function () { daySubs = daySubs.filter(function (x) { return x !== w; }); }; },
+      watchNames: function (date, cb) { var w = { date: date, cb: cb }; nameSubs.push(w); cb(JSON.parse(JSON.stringify(names[date] || {}))); return function () { nameSubs = nameSubs.filter(function (x) { return x !== w; }); }; },
+      book: function (date, room, s, e, name, note) {
+        return later(function () {
+          var tree = {}; tree[room] = (days[date] || {})[room];
+          if (overlaps(groupDay(tree)[room], s, e)) throw err('taken');
+          if (!st.isAdmin && settings && settings.studentBooking === false) throw err('denied');
+          if (!st.isAdmin && ownOnDay(days[date], st.uid)) throw err('daily');
+          /* 미리 보기에서 관리자가 넣은 예약은 학생 본인의 것이 아니다 */
+          var id = put(date, room, s, e, st.isAdmin ? 'demo-admin' : st.uid, name, note, !st.isAdmin); fire(); return id;
+        });
+      },
+      cancel: function (date, room, booking) {
+        return later(function () {
+          if (!st.isAdmin && booking.u !== st.uid) throw err('denied');
+          booking.keys.forEach(function (k) { if (days[date] && days[date][room]) delete days[date][room][k]; });
+          if (names[date] && names[date][room]) delete names[date][room][booking.keys[0]];
+          fire();
+        });
+      },
+      approve: function (date, room, booking) {
+        return later(function () {
+          if (!st.isAdmin) throw err('denied');
+          var cells = (days[date] || {})[room] || {};
+          var same = booking.keys.every(function (k) { return cells[k] && cells[k].b === booking.id && cells[k].u === booking.u; });
+          if (!same) throw err('gone');
+          booking.keys.forEach(function (k) { delete cells[k].p; });
+          fire();
+        });
+      },
+      watchFrom: function (fromDate, cb) { var w = { date: fromDate, cb: cb }; fromSubs.push(w); cb(groupDays(fromTree(days, fromDate))); return function () { fromSubs = fromSubs.filter(function (x) { return x !== w; }); }; },
+      watchNamesFrom: function (fromDate, cb) { var w = { date: fromDate, cb: cb }; nameFromSubs.push(w); cb(fromTree(names, fromDate)); return function () { nameFromSubs = nameFromSubs.filter(function (x) { return x !== w; }); }; },
+      saveSettings: function (v) { return later(function () { if (!st.isAdmin) throw err('denied'); settings = Object.assign({}, v); fire(); }); },
+      watchUsers: function (cb) { userSubs.push(cb); cb(userList(people)); return function () { userSubs = userSubs.filter(function (f) { return f !== cb; }); }; },
+      removeUser: function (uid) { return later(function () { if (!st.isAdmin) throw err('denied'); delete people[uid]; fire(); }); },
+      approveUser: function (uid) { return later(function () { if (!st.isAdmin) throw err('denied'); if (!people[uid]) throw err('gone'); people[uid].ok = true; fire(); }); },
+      signUp: function () { return Promise.reject(err('nosignup')); },
+      saveProfile: function () { return Promise.reject(err('denied')); },
+      signIn: function () { return Promise.reject(err('badlogin')); },
+      signOut: function () { return Promise.resolve(); }
+    };
+  }
+
+  var api = {
+    STEP: STEP, ROOM_IDS: ROOM_IDS, hhmm: hhmm, toMin: toMin, slotKeys: slotKeys,
+    groupDay: groupDay, groupDays: groupDays, overlaps: overlaps, ownOnDay: ownOnDay, normId: normId, validId: validId, userList: userList,
+    makeFirebaseStore: makeFirebaseStore, makeDemoStore: makeDemoStore
+  };
+  root.ElmuStore = api;
+  if (typeof module === 'object' && module.exports) module.exports = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
