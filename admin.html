@@ -151,28 +151,49 @@ a.btn { display: inline-block; color: inherit; text-decoration: none; }
 .hint { margin: 0; font-size: 13px; color: var(--muted); }
 
 /* 배치도 */
-.map-scroll { overflow-x: auto; border-radius: 14px; background: var(--bg); padding: 10px; }
+.map-scroll { overflow-x: auto; border-radius: 16px; background: var(--bg); padding: 12px; }
 .map { display: block; width: 100%; min-width: 660px; height: auto; }
-.map .shell { fill: var(--floor); stroke: var(--wall); stroke-width: 4; stroke-linejoin: round; }
-.map .hall { fill: var(--hall); }
-.map .aux { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 10 8; opacity: .7; }
-.map .aux-t { fill: var(--muted); font-size: 22px; text-anchor: middle; }
-.map .cap { fill: var(--muted); font-size: 20px; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
-.map .room rect { stroke-width: 3; filter: drop-shadow(0 5px 7px var(--shadow-b)); }
-.map .room .nm { font-family: var(--font-head); font-size: 33px; font-weight: 700; text-anchor: middle; fill: var(--ink); letter-spacing: var(--track-head); }
-.map .room .st { font-size: 25px; font-weight: 600; text-anchor: middle; }
-.map .room .dt { font-size: 22px; text-anchor: middle; fill: var(--muted); font-variant-numeric: tabular-nums; }
-.map .room.pick { cursor: pointer; }
-.map .room.pick:hover rect, .map .room.pick:focus-visible rect { stroke-width: 6; }
+.map .shell { fill: var(--hall); stroke: var(--wall); stroke-width: 6; stroke-linejoin: round; }
+.map .floor-dots { pointer-events: none; }
+.map .pd { fill: var(--wall); opacity: .2; }
+.map .ph { fill: var(--muted); opacity: .13; }
+.map .aux { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 3 9; stroke-linecap: round; opacity: .75; }
+.map .aux-t { fill: var(--muted); font-size: 21px; text-anchor: middle; letter-spacing: .06em; }
+.map .aux-t.way { letter-spacing: .22em; }
+.map .cap { fill: var(--muted); font-size: 18px; letter-spacing: .14em; font-variant-numeric: tabular-nums; opacity: .8; }
+.map .room .base { stroke-width: 2.5; filter: drop-shadow(0 6px 8px var(--shadow-b)); }
+.map .room .edge { stroke: #fff; stroke-width: 2; stroke-opacity: .8; pointer-events: none; }
+.map .room .ico { opacity: .5; pointer-events: none; }
+.map .ico .fl { fill: currentColor; fill-opacity: .16; stroke: currentColor; stroke-width: 2.4; stroke-linejoin: round; }
+.map .ico .ln { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.map .ico .ln.thin { stroke-width: 1.3; }
+.map .ico .bk { fill: currentColor; }
+.map .room .pill { fill: var(--surface); stroke-width: 1.5; }
+.map .room .nm { font-family: var(--font-head); font-size: 32px; font-weight: 700; fill: var(--ink); letter-spacing: var(--track-head); }
+.map .room .st { font-size: 22px; font-weight: 700; }
+.map .room .dt { font-size: 21px; fill: var(--ink); opacity: .72; font-variant-numeric: tabular-nums; }
+.map .room .lbl.sm .nm { font-size: 30px; }
+.map .room .lbl.sm .dt { font-size: 19px; }
+.map .room.ref .nm { text-anchor: middle; }
+.map .room.pick { cursor: pointer; transition: transform .16s ease; }
+.map .room.pick:hover, .map .room.pick:focus-visible { transform: translateY(-4px); }
+.map .room.pick:hover .base, .map .room.pick:focus-visible .base { stroke-width: 4.5; }
 .map .room.pick:focus-visible { outline: none; }
-.map .room.free rect { fill: var(--free-bg); stroke: var(--free); }
-.map .room.free .st { fill: var(--free); }
-.map .room.busy rect { fill: var(--busy-bg); stroke: var(--busy); }
-.map .room.busy .st { fill: var(--busy); }
-.map .room.later rect { fill: var(--later-bg); stroke: var(--later); }
-.map .room.later .st { fill: var(--later); }
-.map .room.ref rect { fill: var(--surface); stroke: var(--line); filter: none; }
-.map .room.ref .st { fill: var(--muted); }
+.map .room.free .base { fill: var(--free-bg); stroke: var(--free); }
+.map .room.free .dot, .map .room.free .st { fill: var(--free); }
+.map .room.free .ico { color: var(--free); }
+.map .room.free .pill { stroke: var(--free); }
+.map .room.busy .base { fill: var(--busy-bg); stroke: var(--busy); }
+.map .room.busy .dot, .map .room.busy .st { fill: var(--busy); }
+.map .room.busy .ico { color: var(--busy); }
+.map .room.busy .pill { stroke: var(--busy); }
+.map .room.later .base { fill: var(--later-bg); stroke: var(--later); }
+.map .room.later .dot, .map .room.later .st { fill: var(--later); }
+.map .room.later .ico { color: var(--later); }
+.map .room.later .pill { stroke: var(--later); }
+.map .room.ref .base { fill: var(--surface); stroke: var(--line); filter: drop-shadow(0 4px 6px var(--shadow-b)); }
+.map .room.ref .st { fill: var(--muted); font-size: 21px; font-weight: 600; text-anchor: middle; }
+@media (prefers-reduced-motion: reduce) { .map .room.pick { transition: none; } }
 
 /* 시간표 */
 .tt-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
@@ -454,8 +475,8 @@ button.tt-cell:hover { background: var(--free-bg); }
 </div>
 
 <script src="config.js"></script>
-<script src="store.js?v=6"></script>
-<script src="admin-page.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="store.js?v=9"></script>
+<script src="admin-page.js?v=9"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>

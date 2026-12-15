@@ -168,42 +168,106 @@ const hasList = () => !!S.store && !!S.st.uid && S.st.ready && (isAdmin() || app
 
 /* ---------- 배치도 그리기 ---------- */
 const mapNodes = {};
+/* 배치도 꾸밈: 바닥 무늬, 피아노 그림, 상태 알약 */
+function mapDefs(svg, key) {
+  const defs = s('defs');
+  const dots = s('pattern', { id: 'dots-' + key, width: 26, height: 26, patternUnits: 'userSpaceOnUse' });
+  dots.append(s('circle', { class: 'pd', cx: 13, cy: 13, r: 2.2 }));
+  const hatch = s('pattern', { id: 'hatch-' + key, width: 16, height: 16, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
+  hatch.append(s('rect', { class: 'ph', x: 0, y: 0, width: 5, height: 16 }));
+  const sheen = s('linearGradient', { id: 'sheen-' + key, x1: 0, y1: 0, x2: 0, y2: 1 });
+  sheen.append(s('stop', { offset: 0, 'stop-color': '#fff', 'stop-opacity': 0.7 }), s('stop', { offset: 0.65, 'stop-color': '#fff', 'stop-opacity': 0 }));
+  defs.append(dots, hatch, sheen);
+  svg.append(defs);
+}
+function auxRect(key, x, y, w, hh, hatch) {
+  const out = [];
+  if (hatch) out.push(s('rect', { class: 'aux-fill', x, y, width: w, height: hh, rx: 12, fill: 'url(#hatch-' + key + ')' }));
+  out.push(s('rect', { class: 'aux', x, y, width: w, height: hh, rx: 12 }));
+  return out;
+}
+function keyboard(g, x, y, w, hh, n) {
+  // 건반: 흰 건반 줄과 검은 건반 (위에서 본 모습)
+  g.append(s('rect', { class: 'fl', x, y, width: w, height: hh, rx: 2.5 }));
+  const kw = w / n;
+  let d = '';
+  for (let i = 1; i < n; i++) d += 'M' + (x + kw * i).toFixed(1) + ' ' + y + 'v' + hh;
+  g.append(s('path', { class: 'ln thin', d }));
+  for (let i = 1; i < n; i++) {
+    if (i % 7 === 3 || i % 7 === 0) continue;
+    g.append(s('rect', { class: 'bk', x: (x + kw * i - 1.7).toFixed(1), y, width: 3.4, height: hh * 0.58 }));
+  }
+}
+function pianoIcon(kind, x, y, size) {
+  const g = s('g', { class: 'ico', transform: 'translate(' + x + ' ' + y + ') scale(' + (size / 100) + ')', 'aria-hidden': 'true' });
+  if (kind === 'grand') {
+    g.append(
+      s('path', { class: 'fl', d: 'M9 64V30C9 16 19 7 32 7c14 0 20 12 24 24 3 11 11 16 22 18 9 2 14 7 14 13v2Z' }),
+      s('path', { class: 'ln thin', d: 'M17 56V31c0-9 6-16 15-16 9 0 13 9 16 19 4 12 12 18 24 21' }));
+    keyboard(g, 9, 67, 83, 13, 14);
+    g.append(s('rect', { class: 'fl', x: 38, y: 86, width: 25, height: 9, rx: 3 }));
+  } else {
+    g.append(
+      s('rect', { class: 'fl', x: 8, y: 36, width: 84, height: 27, rx: 4 }),
+      s('path', { class: 'ln thin', d: 'M14 43h72' }));
+    keyboard(g, 12, 66, 76, 13, 14);
+    g.append(s('rect', { class: 'fl', x: 38, y: 85, width: 24, height: 9, rx: 3 }));
+  }
+  return g;
+}
+function pillWidth(text) {
+  let w = 0;
+  for (const ch of text) w += ch === ' ' ? 7 : ch.charCodeAt(0) < 128 ? 13 : 21.5;
+  return Math.round(w) + 50;
+}
+function setPill(node, text) {
+  node.pill.setAttribute('width', pillWidth(text));
+  node.st.textContent = text;
+}
+
 function buildMaps() {
   const m5 = $('#map-5');
+  mapDefs(m5, 5);
   m5.append(
     s('path', { class: 'shell', d: 'M0 0H1427.5V1070H286.5V1140H0Z' }),
-    s('rect', { class: 'hall', x: 190, y: 243, width: 1040, height: 120 }),
-    s('rect', { class: 'hall', x: 293, y: 363, width: 120, height: 697 }),
-    s('rect', { class: 'hall', x: 293, y: 940, width: 842, height: 120 }),
-    s('rect', { class: 'aux', x: 1230, y: 249, width: 187, height: 110 }),
+    s('path', { class: 'floor-dots', d: 'M0 0H1427.5V1070H286.5V1140H0Z', fill: 'url(#dots-5)' }),
+    ...auxRect(5, 1230, 249, 187, 110, true),
     s('text', { class: 'aux-t', x: 1323, y: 312 }, '창고'),
-    s('rect', { class: 'aux', x: 1250, y: 1076, width: 167, height: 224 }),
+    ...auxRect(5, 1250, 1076, 167, 224, true),
     s('text', { class: 'aux-t', x: 1333, y: 1196 }, '창고'),
-    s('text', { class: 'aux-t', x: 580, y: 1008 }, '복도 · 입구'),
+    s('text', { class: 'aux-t way', x: 580, y: 1008 }, '복도 · 입구'),
     s('text', { class: 'cap', x: 300, y: 1230 }, '5F FLOOR PLAN  1:100'),
     s('text', { class: 'cap', x: 300, y: 1264 }, '14,275 × 11,300 mm')
   );
   for (const r of ROOMS) {
     const g = s('g', { class: 'room pick free', tabindex: 0, role: 'button', 'data-room': r.id });
-    const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-    const st = s('text', { class: 'st', x: cx, y: cy + 16 }, '');
-    const dt = s('text', { class: 'dt', x: cx, y: cy + 48 }, '');
-    g.append(s('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 16 }), s('text', { class: 'nm', x: cx, y: cy - 22 }, r.name), st, dt);
+    const narrow = r.w < 200, lx = r.x + (narrow ? 14 : 22);
+    const size = r.h < 200 ? 76 : r.h < 240 ? 92 : Math.max(96, Math.min(132, Math.round(Math.min(r.w, r.h) * 0.48)));
+    const lbl = s('g', { class: narrow ? 'lbl sm' : 'lbl' });
+    const pill = s('rect', { class: 'pill', x: lx - 2, y: r.y + 66, width: 120, height: 36, rx: 18 });
+    const dot = s('circle', { class: 'dot', cx: lx + 18, cy: r.y + 84, r: 6 });
+    const st = s('text', { class: 'st', x: lx + 32, y: r.y + 92 }, '');
+    const dt = s('text', { class: 'dt', x: lx + 2, y: r.y + 132 }, '');
+    lbl.append(s('text', { class: 'nm', x: lx, y: r.y + 52 }, r.name), pill, dot, st, dt);
+    g.append(
+      s('rect', { class: 'base', x: r.x, y: r.y, width: r.w, height: r.h, rx: 18 }),
+      s('rect', { class: 'edge', x: r.x + 6, y: r.y + 6, width: r.w - 12, height: r.h - 12, rx: 13, fill: 'url(#sheen-5)' }),
+      pianoIcon(r.kind, r.x + r.w - size - 12, r.y + r.h - size - 8, size),
+      lbl);
     g.addEventListener('click', () => openRoom(r.id));
     g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRoom(r.id); } });
-    mapNodes[r.id] = { g, st, dt };
+    mapNodes[r.id] = { g, st, dt, pill };
     m5.append(g);
   }
   const m1 = $('#map-1');
+  mapDefs(m1, 1);
   m1.append(
     s('path', { class: 'shell', d: 'M729 0H1456V1130H55V378H729Z' }),
-    s('rect', { class: 'hall', x: 1033, y: 13, width: 121, height: 980 }),
-    s('rect', { class: 'hall', x: 529, y: 727, width: 504, height: 119 }),
-    s('rect', { class: 'hall', x: 1033, y: 993, width: 410, height: 124 }),
-    s('text', { class: 'aux-t', x: 1238, y: 1064 }, '로비'),
-    s('rect', { class: 'aux', x: -88, y: 391, width: 130, height: 739 }),
+    s('path', { class: 'floor-dots', d: 'M729 0H1456V1130H55V378H729Z', fill: 'url(#dots-1)' }),
+    s('text', { class: 'aux-t way', x: 1238, y: 1064 }, '로비'),
+    ...auxRect(1, -88, 391, 130, 739, false),
     s('text', { class: 'aux-t', x: -23, y: 770 }, '발코니'),
-    s('rect', { class: 'aux', x: 1468, y: 143, width: 300, height: 987 }),
+    ...auxRect(1, 1468, 143, 300, 987, false),
     s('text', { class: 'aux-t', x: 1618, y: 640 }, '외부 가든 01'),
     s('text', { class: 'cap', x: 67, y: 300 }, '1F FLOOR PLAN  1:100'),
     s('text', { class: 'cap', x: 67, y: 334 }, '14,410 × 11,100 mm')
@@ -211,7 +275,7 @@ function buildMaps() {
   for (const [name, x, y, w, hh] of F1) {
     const lesson = name.startsWith('레슨');
     const g = s('g', { class: 'room ref' });
-    g.append(s('rect', { x, y, width: w, height: hh, rx: 16 }),
+    g.append(s('rect', { class: 'base', x, y, width: w, height: hh, rx: 18 }),
       s('text', { class: 'nm', x: x + w / 2, y: y + hh / 2 + (lesson ? -4 : 12) }, name));
     if (lesson) g.append(s('text', { class: 'st', x: x + w / 2, y: y + hh / 2 + 32 }, '레슨실'));
     m1.append(g);
@@ -361,7 +425,7 @@ function paint() {
     else { st = '예약 없음'; }
     node.g.setAttribute('class', 'room pick ' + cls);
     node.g.setAttribute('aria-label', r.name + ', ' + st + (dt ? ', ' + dt : ''));
-    node.st.textContent = st;
+    setPill(node, st);
     node.dt.textContent = dt;
   }
 

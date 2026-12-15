@@ -175,7 +175,9 @@ function mapDefs(svg, key) {
   dots.append(s('circle', { class: 'pd', cx: 13, cy: 13, r: 2.2 }));
   const hatch = s('pattern', { id: 'hatch-' + key, width: 16, height: 16, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
   hatch.append(s('rect', { class: 'ph', x: 0, y: 0, width: 5, height: 16 }));
-  defs.append(dots, hatch);
+  const sheen = s('linearGradient', { id: 'sheen-' + key, x1: 0, y1: 0, x2: 0, y2: 1 });
+  sheen.append(s('stop', { offset: 0, 'stop-color': '#fff', 'stop-opacity': 0.7 }), s('stop', { offset: 0.65, 'stop-color': '#fff', 'stop-opacity': 0 }));
+  defs.append(dots, hatch, sheen);
   svg.append(defs);
 }
 function auxRect(key, x, y, w, hh, hatch) {
@@ -240,7 +242,7 @@ function buildMaps() {
   for (const r of ROOMS) {
     const g = s('g', { class: 'room pick free', tabindex: 0, role: 'button', 'data-room': r.id });
     const narrow = r.w < 200, lx = r.x + (narrow ? 14 : 22);
-    const size = r.h < 200 ? 76 : Math.max(88, Math.min(120, Math.round(Math.min(r.w, r.h) * 0.4)));
+    const size = r.h < 200 ? 76 : r.h < 240 ? 92 : Math.max(96, Math.min(132, Math.round(Math.min(r.w, r.h) * 0.48)));
     const lbl = s('g', { class: narrow ? 'lbl sm' : 'lbl' });
     const pill = s('rect', { class: 'pill', x: lx - 2, y: r.y + 66, width: 120, height: 36, rx: 18 });
     const dot = s('circle', { class: 'dot', cx: lx + 18, cy: r.y + 84, r: 6 });
@@ -249,7 +251,7 @@ function buildMaps() {
     lbl.append(s('text', { class: 'nm', x: lx, y: r.y + 52 }, r.name), pill, dot, st, dt);
     g.append(
       s('rect', { class: 'base', x: r.x, y: r.y, width: r.w, height: r.h, rx: 18 }),
-      s('rect', { class: 'edge', x: r.x + 6, y: r.y + 6, width: r.w - 12, height: r.h - 12, rx: 13 }),
+      s('rect', { class: 'edge', x: r.x + 6, y: r.y + 6, width: r.w - 12, height: r.h - 12, rx: 13, fill: 'url(#sheen-5)' }),
       pianoIcon(r.kind, r.x + r.w - size - 12, r.y + r.h - size - 8, size),
       lbl);
     g.addEventListener('click', () => openRoom(r.id));
