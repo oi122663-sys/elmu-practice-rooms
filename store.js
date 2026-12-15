@@ -61,7 +61,7 @@
     Object.keys(tree).forEach(function (uid) {
       var v = tree[uid];
       if (!v || typeof v !== 'object' || !v.name) return;
-      out.push({ uid: uid, id: String(v.id || ''), name: String(v.name), at: typeof v.at === 'number' ? v.at : 0 });
+      out.push({ uid: uid, id: String(v.id || ''), name: String(v.name), at: typeof v.at === 'number' ? v.at : 0, ok: v.ok === true });
     });
     out.sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : (a.id < b.id ? -1 : 1); });
     return out;
@@ -154,7 +154,8 @@
       }, function () { st.isAdmin = false; got.admin = true; settle(); });
       stopProfile = fb.onValue(fb.ref(db, 'users/' + user.uid), function (s) {
         var v = s.val();
-        st.profile = (v && typeof v === 'object' && v.name) ? { id: String(v.id || ''), name: String(v.name) } : null;
+        /* ok 는 관리자가 가입을 승인했다는 표시다. 관리자만 적을 수 있다. */
+        st.profile = (v && typeof v === 'object' && v.name) ? { id: String(v.id || ''), name: String(v.name), ok: v.ok === true } : null;
         got.profile = true; settle();
       }, function () { st.profile = null; got.profile = true; settle(); });
     });
@@ -268,6 +269,14 @@
           throw (e2 && e2.code === 'slow') ? e2 : err('failed');
         });
       },
+      /* 가입 승인: 그 학생 기록에 ok 만 적는다. 그 사이 기록이 지워졌으면 규칙이 막고, 'gone'으로 알린다. */
+      approveUser: function (uid) {
+        if (!st.live) return Promise.reject(err('offline'));
+        return withTimeout(fb.set(fb.ref(db, 'users/' + uid + '/ok'), true), 12000).catch(function (e2) {
+          if (denied(e2)) throw err(st.isAdmin ? 'gone' : 'denied');
+          throw (e2 && e2.code === 'slow') ? e2 : err('failed');
+        });
+      },
       /* 학생 가입: 계정을 만들고 바로 이름을 적어 둔다.
        * 계정은 만들어졌는데 이름을 적지 못하면 'noprofile'로 알리고, 화면이 이름만 다시 받는다. */
       signUp: function (id, password, name) {
@@ -306,8 +315,9 @@
    * 데이터베이스를 아직 연결하지 않았을 때 쓴다. 이 브라우저 안에서만 돌고 저장되지 않는다. */
   function makeDemoStore(todayDate, nowMin) {
     var st = { kind: 'demo', ready: true, live: true, uid: 'demo-me', isAdmin: false, email: null,
-      account: true, student: true, loginId: 'preview', profile: { id: 'preview', name: '미리 보기 학생' }, joining: false };
-    var people = { 'demo-me': { id: 'preview', name: '미리 보기 학생', at: 0 }, 'demo-other': { id: 'sample01', name: '예시 학생 가', at: 0 } };
+      account: true, student: true, loginId: 'preview', profile: { id: 'preview', name: '미리 보기 학생', ok: true }, joining: false };
+    var people = { 'demo-me': { id: 'preview', name: '미리 보기 학생', at: 0, ok: true }, 'demo-other': { id: 'sample01', name: '예시 학생 가', at: 0, ok: true },
+      'demo-wait': { id: 'sample02', name: '예시 학생 바', at: 0 } };
     var userSubs = [];
     var subs = [], settings = null, days = {}, names = {};
     var setSubs = [], daySubs = [], nameSubs = [], fromSubs = [], nameFromSubs = [];
@@ -386,6 +396,7 @@
       saveSettings: function (v) { return later(function () { if (!st.isAdmin) throw err('denied'); settings = Object.assign({}, v); fire(); }); },
       watchUsers: function (cb) { userSubs.push(cb); cb(userList(people)); return function () { userSubs = userSubs.filter(function (f) { return f !== cb; }); }; },
       removeUser: function (uid) { return later(function () { if (!st.isAdmin) throw err('denied'); delete people[uid]; fire(); }); },
+      approveUser: function (uid) { return later(function () { if (!st.isAdmin) throw err('denied'); if (!people[uid]) throw err('gone'); people[uid].ok = true; fire(); }); },
       signUp: function () { return Promise.reject(err('nosignup')); },
       saveProfile: function () { return Promise.reject(err('denied')); },
       signIn: function () { return Promise.reject(err('badlogin')); },

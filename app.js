@@ -107,15 +107,25 @@ const S = {
   backTo: null, wantStart: undefined, members: null, membersFail: false,
   upcoming: null, upFail: false, upNames: {}
 };
-const isAdmin = () => !!S.st.isAdmin;
-const profile = () => S.st.profile || null;
-/* 예약은 관리자이거나, 가입해서 이름을 등록한 학생만 넣는다 */
-const canBook = () => !!S.store && !!S.st.uid && S.st.ready && (isAdmin() || (S.cfg.studentBooking && !!profile()));
+/* 관리자용 주소(admin.html)에서는 관리자 기능만, 학생용 주소에서는 학생 예약만 연다.
+ * 미리 보기는 한 화면에서 둘 다 보여 준다. */
+const ADMIN_PAGE = window.ELMU_PAGE === 'admin';
+const isDemo = () => S.st.kind === 'demo';
+const isAdmin = () => !!S.st.isAdmin && (ADMIN_PAGE || isDemo());
+const profile = () => (ADMIN_PAGE && !isDemo()) ? null : (S.st.profile || null);
+/* 관리자가 가입을 승인한 학생 */
+const approved = () => { const p = profile(); return !!p && p.ok === true; };
+/* 예약은 관리자이거나, 가입이 승인된 학생만 넣는다 */
+const canBook = () => !!S.store && !!S.st.uid && S.st.ready && (isAdmin() || (S.cfg.studentBooking && approved()));
 /* 로그인만 하면 예약할 수 있는 방문자 */
-const needsLogin = () => S.st.kind === 'firebase' && S.st.ready && !S.st.account && S.cfg.studentBooking;
+const needsLogin = () => S.st.kind === 'firebase' && S.st.ready && !S.st.account && (ADMIN_PAGE || S.cfg.studentBooking);
 /* 계정은 있는데 이름을 아직 적지 못한 학생 */
-const needsProfile = () => S.st.kind === 'firebase' && S.st.ready && S.st.account && S.st.student && !isAdmin() && !profile() && !S.st.joining;
-const seesNames = () => isAdmin() || (S.cfg.showNames && !!profile());
+const needsProfile = () => !ADMIN_PAGE && S.st.kind === 'firebase' && S.st.ready && S.st.account && S.st.student && !S.st.isAdmin && !profile() && !S.st.joining;
+/* 가입은 했고 관리자 승인을 기다리는 학생 */
+const waitingOk = () => S.st.kind === 'firebase' && S.st.ready && !isAdmin() && !!profile() && !approved();
+/* 이 주소와 맞지 않는 계정으로 들어와 있는 경우: 학생용 주소의 관리자, 관리자용 주소의 학생 */
+const wrongPage = () => S.st.kind === 'firebase' && S.st.ready && !!S.st.account && (ADMIN_PAGE ? (!S.st.isAdmin && !!S.st.student) : !!S.st.isAdmin);
+const seesNames = () => isAdmin() || (S.cfg.showNames && approved());
 const isMine = b => !!S.st.uid && b.u === S.st.uid;
 const canCancel = b => !!S.store && !!S.st.uid && (isAdmin() || isMine(b));
 const roomItems = id => S.items[id] || [];
@@ -154,7 +164,7 @@ function myOnDay() {
 }
 const onceText = m => '하루에 한 번만 신청할 수 있어요. 이 날은 이미 ' + m.room.name + ' ' + hm(m.b.s) + ' – ' + hm(m.b.e)
   + (m.b.p ? ' 신청' : ' 예약') + '이 있어요. 바꾸려면 먼저 취소해 주세요.';
-const hasList = () => !!S.store && !!S.st.uid && S.st.ready && (isAdmin() || !!profile());
+const hasList = () => !!S.store && !!S.st.uid && S.st.ready && (isAdmin() || approved());
 
 /* ---------- 배치도 그리기 ---------- */
 const mapNodes = {};
@@ -265,12 +275,15 @@ function paint() {
   }[ls];
   const role = $('#role'), me = profile();
   role.hidden = !S.store || demo || !S.st.ready || !(admin || me);
-  role.textContent = admin ? '관리자' : me ? me.name + ' 님' : '';
+  role.textContent = admin ? '관리자' : me ? me.name + ' 님' + (waitingOk() ? ' · 가입 승인 대기' : '') : '';
   $('#demo-role').hidden = !demo;
   $('#demo-student').setAttribute('aria-pressed', String(!admin));
   $('#demo-admin').setAttribute('aria-pressed', String(admin));
   $('#btn-settings').hidden = !admin;
-  $('#btn-members').hidden = !admin;
+  const memBtn = $('#btn-members'), joinN = admin && S.members ? S.members.filter(m => !m.ok).length : 0;
+  memBtn.hidden = !admin;
+  memBtn.textContent = joinN ? '학생 목록 · 가입 대기 ' + joinN + '명' : '학생 목록';
+  memBtn.className = 'btn' + (joinN ? ' primary' : '');
   const reqBtn = $('#btn-requests');
   reqBtn.hidden = !hasList();
   if (admin) {
@@ -280,17 +293,28 @@ function paint() {
   } else { reqBtn.textContent = '내 신청·예약'; reqBtn.className = 'btn'; }
   const signedIn = S.st.kind === 'firebase' && !!S.st.account;
   $('#btn-login').hidden = !(S.st.kind === 'firebase' && S.st.ready && !signedIn);
+  $('#btn-login').textContent = ADMIN_PAGE ? '관리자 로그인' : '로그인 · 회원가입';
   $('#btn-logout').hidden = !signedIn;
 
   // 알림 한 줄
-  let note = '', code = '';
+  let note = '', code = '', link = null;
   if (ls === 'fail') note = '데이터베이스에 연결하지 못했어요. 인터넷 연결을 확인한 뒤 페이지를 새로 고쳐 주세요.';
   else if (demo) note = '미리 보기예요. 여기서 넣은 예약은 저장되지 않고 화면을 닫으면 사라져요. "예시 학생" 예약은 보기용으로 넣어 둔 것이에요.';
   else if (ls === 'waiting') note = '예약 정보를 아직 불러오지 못했어요. 연결되면 바로 보여 드려요.';
   else if (ls === 'off') note = '연결이 잠시 끊겼어요. 지금 보이는 예약은 최신이 아닐 수 있고, 다시 연결되면 바로 바뀌어요.';
   else if (needsProfile()) note = '가입이 아직 끝나지 않았어요. 이름을 등록하면 예약할 수 있어요.';
-  else if (signedIn && S.st.ready && !admin && !S.st.student) { note = '이 계정은 아직 관리자로 등록되지 않았어요. Firebase 콘솔의 Realtime Database에서 admins 아래에 이 값을 이름으로, true를 값으로 추가해 주세요.'; code = S.st.uid || ''; }
+  else if (waitingOk()) note = '가입 신청을 보냈어요. 관리자가 가입을 승인하면 예약을 신청할 수 있어요.';
+  else if (wrongPage() && !ADMIN_PAGE) { note = '관리자 계정으로 로그인되어 있어요. 승인과 설정은 관리자용 주소에서 해요.'; link = { href: 'admin.html', text: '관리자 화면 열기' }; }
+  else if (wrongPage()) { note = '학생 계정으로 로그인되어 있어요. 예약 신청은 학생용 주소에서 해 주세요.'; link = { href: './', text: '학생 화면 열기' }; }
+  else if (signedIn && S.st.ready && !S.st.isAdmin && !S.st.student) {
+    if (ADMIN_PAGE) { note = '이 계정은 아직 관리자로 등록되지 않았어요. Firebase 콘솔의 Realtime Database에서 admins 아래에 이 값을 이름으로, true를 값으로 추가해 주세요.'; code = S.st.uid || ''; }
+    else note = '학생 계정이 아니에요. 로그아웃한 뒤 학생 아이디로 로그인해 주세요.';
+  }
   $('#notice-act').hidden = !needsProfile();
+  const nl = $('#notice-link');
+  nl.hidden = !link;
+  nl.textContent = link ? link.text : '';
+  if (link) nl.setAttribute('href', link.href);
   $('#notice').hidden = !note;
   $('#notice-text').textContent = note;
   $('#notice-code').hidden = !code;
@@ -304,13 +328,17 @@ function paint() {
   if (!$('#map-5').hidden) {
     $('#map-hint').textContent = book
       ? (admin ? '방을 누르면 그 방의 예약을 보고 새 예약을 넣을 수 있어요.' : '방을 누르면 그 방의 예약을 보고 예약을 신청할 수 있어요.')
-      : needsLogin() ? '방을 누르면 그 방의 예약 시간을 볼 수 있어요. 예약하려면 먼저 로그인해 주세요.'
+      : needsLogin() ? (ADMIN_PAGE ? '방을 누르면 그 방의 예약 시간을 볼 수 있어요. 예약을 넣거나 승인하려면 관리자로 로그인해 주세요.'
+        : '방을 누르면 그 방의 예약 시간을 볼 수 있어요. 예약하려면 먼저 로그인해 주세요.')
+      : waitingOk() ? '방을 누르면 그 방의 예약 시간을 볼 수 있어요. 가입이 승인되면 예약을 신청할 수 있어요.'
       : '방을 누르면 그 방의 예약 시간을 볼 수 있어요.';
   }
-  const offer = book || needsLogin() || needsProfile();
+  const offer = book || needsLogin() || needsProfile() || waitingOk();
   $('#tt-hint').textContent = book
     ? (admin ? '빈 칸을 누르면 그 시간으로 예약을 넣어요. 예약된 칸을 누르면 그 방의 예약을 볼 수 있어요.'
       : '빈 칸을 누르면 그 시간으로 예약을 신청해요. 하루에 한 번' + (S.cfg.max > 0 ? ', 최대 ' + lenLabel(S.cfg.max) + '까지' : '') + ' 신청할 수 있고 관리자가 승인하면 확정돼요.')
+    : waitingOk() ? '색이 칠해진 칸은 예약된 시간이에요. 관리자가 가입을 승인하면 빈 칸을 눌러 신청할 수 있어요.'
+    : offer && ADMIN_PAGE ? '색이 칠해진 칸은 예약된 시간이에요. 관리자로 로그인하면 예약을 넣고 승인할 수 있어요.'
     : offer ? '색이 칠해진 칸은 예약된 시간이에요. 빈 칸을 눌러 예약하려면 로그인이 필요해요. 학생은 하루에 한 번 신청할 수 있어요.'
     : '색이 칠해진 칸은 예약된 시간이에요.';
 
@@ -389,7 +417,6 @@ function showSheet(id) {
   $('#shade').hidden = false;
   for (const k of SHEETS) $('#' + k).hidden = k !== id;
   if (id !== 'sheet-login') clearPasswords();
-  if (id !== 'sheet-members') stopMembers();
 }
 function clearPasswords() { for (const k of ['#l-pw', '#j-pw', '#j-pw2']) $(k).value = ''; }
 function closeSheets() {
@@ -397,7 +424,6 @@ function closeSheets() {
   $('#shade').hidden = true;
   for (const k of SHEETS) $('#' + k).hidden = true;
   clearPasswords();
-  stopMembers();
 }
 function setMsg(sel, text, kind) {
   const m = $(sel);
@@ -459,11 +485,13 @@ function paintRoomSheet(fresh, preferStart) {
   $('#sr-gate').hidden = !form.hidden;
   const login = !isPast && needsLogin(), nameFirst = !isPast && needsProfile();
   gate.hidden = !(login || nameFirst);
-  gate.textContent = nameFirst ? '이름 등록' : '로그인 · 회원가입';
+  gate.textContent = nameFirst ? '이름 등록' : ADMIN_PAGE ? '관리자 로그인' : '로그인 · 회원가입';
   ro.textContent = isPast ? '지난 날짜는 볼 수만 있어요.'
     : once ? onceText(once)
-    : login ? '예약하려면 로그인이 필요해요. 처음이면 회원가입부터 해 주세요.'
+    : login ? (ADMIN_PAGE ? '관리자로 로그인하면 예약을 넣고 승인할 수 있어요.' : '예약하려면 로그인이 필요해요. 처음이면 회원가입부터 해 주세요.')
     : nameFirst ? '이름을 등록하면 예약할 수 있어요.'
+    : waitingOk() ? '가입 신청을 보냈어요. 관리자가 가입을 승인하면 예약을 신청할 수 있어요.'
+    : wrongPage() ? (ADMIN_PAGE ? '학생 계정으로는 여기서 예약할 수 없어요. 학생용 주소에서 신청해 주세요.' : '관리자 계정이에요. 예약을 넣거나 승인하려면 관리자용 주소에서 해 주세요.')
     : (!S.cfg.studentBooking && !isAdmin()) ? '예약은 학원에 요청해 주세요. 이 화면에서는 예약된 시간만 볼 수 있어요.'
     : (S.st.kind === 'firebase' && !S.st.ready) ? '확인하는 중이에요.'
     : '지금은 예약을 넣을 수 없고, 예약된 시간만 볼 수 있어요.';
@@ -691,15 +719,16 @@ function acctText(e) {
   return '';
 }
 function showAcct(mode) {
-  const titles = { login: '로그인', join: '회원가입', profile: '이름 등록' };
+  if (ADMIN_PAGE) mode = 'login';
+  const titles = { login: ADMIN_PAGE ? '관리자 로그인' : '로그인', join: '회원가입', profile: '이름 등록' };
   const subs = {
-    login: '가입할 때 정한 아이디와 비밀번호를 적어 주세요.',
-    join: '아이디와 비밀번호를 정하면 바로 예약할 수 있어요.',
+    login: ADMIN_PAGE ? '관리자 이메일과 비밀번호를 적어 주세요.' : '가입할 때 정한 아이디와 비밀번호를 적어 주세요.',
+    join: '가입하면 관리자가 승인한 뒤부터 예약을 신청할 수 있어요.',
     profile: '가입은 됐고, 이름만 등록하면 끝나요.'
   };
   $('#sl-title').textContent = titles[mode];
   $('#sl-sub').textContent = subs[mode];
-  $('#acct-tabs').hidden = mode === 'profile';
+  $('#acct-tabs').hidden = ADMIN_PAGE || mode === 'profile';
   $('#tab-login').setAttribute('aria-selected', String(mode === 'login'));
   $('#tab-join').setAttribute('aria-selected', String(mode === 'join'));
   $('#login-form').hidden = mode !== 'login';
@@ -724,14 +753,18 @@ function acctDone() {
 async function onLogin(ev) {
   ev.preventDefault();
   const who = $('#l-id').value.trim(), pw = $('#l-pw').value;
-  if (!who || !pw) { setMsg('#l-msg', '아이디와 비밀번호를 적어 주세요.', 'err'); return; }
+  if (!who || !pw) { setMsg('#l-msg', (ADMIN_PAGE ? '이메일과' : '아이디와') + ' 비밀번호를 적어 주세요.', 'err'); return; }
+  /* 주소마다 받는 계정이 다르다: 관리자용은 이메일, 학생용은 아이디 */
+  const mail = who.indexOf('@') !== -1;
+  if (ADMIN_PAGE && !mail) { setMsg('#l-msg', '관리자 이메일 주소를 적어 주세요. 학생은 학생용 주소에서 로그인해요.', 'err'); return; }
+  if (!ADMIN_PAGE && mail) { setMsg('#l-msg', '학생 아이디를 적어 주세요. 관리자는 관리자용 주소에서 로그인해요.', 'err'); return; }
   $('#l-submit').disabled = true;
   setMsg('#l-msg', '로그인하는 중이에요.');
   try {
     await S.store.signIn(who, pw);
     acctDone();
   } catch (e) {
-    setMsg('#l-msg', acctText(e) || '로그인하지 못했어요. 아이디와 비밀번호를 다시 확인해 주세요.', 'err');
+    setMsg('#l-msg', acctText(e) || '로그인하지 못했어요. ' + (ADMIN_PAGE ? '이메일과' : '아이디와') + ' 비밀번호를 다시 확인해 주세요.', 'err');
   }
   $('#l-submit').disabled = false;
 }
@@ -776,47 +809,80 @@ async function onProfile(ev) {
   $('#p-submit').disabled = false;
 }
 
-/* ---------- 학생 목록 (관리자) ---------- */
+/* ---------- 학생 목록 (관리자) ----------
+ * 관리자로 들어와 있는 동안 계속 듣는다. 가입 승인을 기다리는 학생 수를 위쪽 단추에 보여 주기 위해서다. */
 const joinFmt = new Intl.DateTimeFormat('ko-KR', { timeZone: TZ, year: 'numeric', month: 'long', day: 'numeric' });
-let stopUsers = null;
-function stopMembers() {
+let stopUsers = null, usersKey = '';
+function watchUsers() {
+  const key = isAdmin() ? String(S.st.uid) : '';
+  if (key === usersKey) return;
+  usersKey = key;
   if (stopUsers) { stopUsers(); stopUsers = null; }
-  S.members = null;
+  S.members = null; S.membersFail = false;
+  if (!key) return;
+  stopUsers = S.store.watchUsers(list => {
+    if (key !== usersKey) return;
+    S.members = list || []; S.membersFail = !list;
+    paint();
+    if (!$('#sheet-members').hidden) paintMembers();
+  });
 }
 function openMembers() {
   if (!S.store || !isAdmin()) return;
-  stopMembers();
   S.sheetRoom = null;
   showSheet('sheet-members');
   setMsg('#m-msg', '');
-  S.members = null;
-  stopUsers = S.store.watchUsers(list => { S.members = list || []; S.membersFail = !list; paintMembers(); });
   paintMembers();
   $('#sheet-members [data-close]').focus();
 }
 function paintMembers() {
-  const ul = $('#m-list'), list = S.members;
+  const ul = $('#m-list'), all = S.members;
   const armed = ul.querySelector('[data-armed]');
   const armedId = armed ? armed.dataset.uid : null;
   ul.textContent = '';
-  $('#sm-sub').textContent = !list ? '불러오는 중이에요.' : S.membersFail ? '목록을 불러오지 못했어요.' : '가입한 학생 ' + list.length + '명';
+  /* 가입 승인을 기다리는 학생을 위에 둔다 */
+  const list = all ? all.filter(m => !m.ok).concat(all.filter(m => m.ok)) : null;
+  const waitN = all ? all.filter(m => !m.ok).length : 0;
+  $('#sm-sub').textContent = !list ? '불러오는 중이에요.' : S.membersFail ? '목록을 불러오지 못했어요.'
+    : '승인된 학생 ' + (list.length - waitN) + '명 · 가입 승인 대기 ' + waitN + '명';
   if (!list) return;
   if (!list.length) ul.append(h('li', { class: 'empty', text: S.membersFail ? '관리자 계정으로 다시 로그인해 주세요.' : '아직 가입한 학생이 없어요.' }));
   for (const m of list) {
     const who = h('div', { class: 'who' }, h('b', { text: m.name }), h('span', { class: 'num', text: m.id }));
-    if (m.at) who.append(h('small', { text: joinFmt.format(new Date(m.at)) + ' 가입' }));
-    const btn = h('button', { class: 'btn danger', type: 'button', 'data-uid': m.uid, text: '목록에서 지우기' });
-    if (armedId === m.uid) { btn.dataset.armed = '1'; btn.textContent = '정말 지울까요?'; }
+    if (m.at) who.append(h('small', { text: joinFmt.format(new Date(m.at)) + ' 가입' + (m.ok ? '' : ' 신청') }));
+    if (!m.ok) who.append(h('small', { text: '가입 승인을 기다리는 중이에요.' }));
+    const acts = h('div', { class: 'acts' });
+    if (!m.ok) {
+      const yes = h('button', { class: 'btn primary', type: 'button', 'data-approve': m.uid, text: '가입 승인' });
+      yes.addEventListener('click', () => onApproveMember(yes, m));
+      acts.append(yes);
+    }
+    const idle = m.ok ? '목록에서 지우기' : '거절';
+    const btn = h('button', { class: 'btn danger', type: 'button', 'data-uid': m.uid, text: idle });
+    if (armedId === m.uid) { btn.dataset.armed = '1'; btn.textContent = m.ok ? '정말 지울까요?' : '정말 거절할까요?'; }
     btn.addEventListener('click', () => onRemoveMember(btn, m));
-    ul.append(h('li', null, who, btn));
+    acts.append(btn);
+    ul.append(h('li', { class: m.ok ? '' : 'pend' }, who, acts));
   }
+}
+async function onApproveMember(btn, m) {
+  if (S.pending || !isAdmin()) return;
+  S.pending = true;
+  btn.disabled = true;
+  let failed = null;
+  try { await S.store.approveUser(m.uid); } catch (e) { failed = e; }
+  S.pending = false;
+  paintMembers();
+  if (failed) setMsg('#m-msg', failed.code === 'gone' ? '그 사이 이 학생의 가입 신청이 없어졌어요. 목록을 다시 확인해 주세요.' : failed.code === 'denied' ? '관리자 계정만 승인할 수 있어요.' : errText(failed), 'err');
+  else setMsg('#m-msg', m.name + ' 학생의 가입을 승인했어요. 이제 예약을 신청할 수 있어요.', 'ok');
 }
 async function onRemoveMember(btn, m) {
   if (S.pending || !isAdmin()) return;
+  const idle = m.ok ? '목록에서 지우기' : '거절';
   if (!btn.dataset.armed) {
     btn.dataset.armed = '1';
-    btn.textContent = '정말 지울까요?';
-    setTimeout(() => { if (btn.isConnected && btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '목록에서 지우기'; } }, 4000);
+    btn.textContent = m.ok ? '정말 지울까요?' : '정말 거절할까요?';
+    setTimeout(() => { if (btn.isConnected && btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = idle; } }, 4000);
     return;
   }
   S.pending = true;
@@ -826,7 +892,7 @@ async function onRemoveMember(btn, m) {
   S.pending = false;
   paintMembers();
   if (failed) setMsg('#m-msg', failed.code === 'denied' ? '관리자 계정만 지울 수 있어요.' : errText(failed), 'err');
-  else setMsg('#m-msg', m.name + ' 학생을 목록에서 지웠어요.', 'ok');
+  else setMsg('#m-msg', m.ok ? m.name + ' 학생을 목록에서 지웠어요.' : m.name + ' 학생의 가입 신청을 거절했어요.', 'ok');
 }
 
 /* ---------- 실시간 구독 ---------- */
@@ -848,7 +914,7 @@ function watchDay() {
 }
 /* 이름은 볼 수 있는 사람이 바뀔 때마다 다시 듣는다: 날짜, 로그인한 사람, 관리자 여부, 이름 보이기 설정 */
 function watchNames() {
-  const key = [S.date, S.st.uid, isAdmin(), S.cfg.showNames, !!profile()].join('|');
+  const key = [S.date, S.st.uid, isAdmin(), S.cfg.showNames, approved()].join('|');
   if (key === namesKey) return;
   namesKey = key;
   if (stopNames) { stopNames(); stopNames = null; }
@@ -880,7 +946,7 @@ function setDate(d) {
 }
 function useStore(store) {
   S.store = store;
-  store.subscribe(st => { S.st = st; watchNames(); watchUp(); paint(); });
+  store.subscribe(st => { S.st = st; watchNames(); watchUp(); watchUsers(); paint(); });
   store.watchSettings(v => {
     const next = validCfg(v);
     const rebuild = ['open', 'close', 'slot'].some(k => next[k] !== S.cfg[k]);
@@ -945,10 +1011,19 @@ async function loadFirebase(config) {
   ]);
   return Store.makeFirebaseStore(Object.assign({}, a, d, u), config);
 }
+/* 관리자용 주소에서는 제목과 로그인 칸의 말을 바꾼다 */
+function dressPage() {
+  if (!ADMIN_PAGE) return;
+  document.title = '엘뮤 뮤직 연습실 예약 · 관리자';
+  $('#brand-tag').textContent = 'E·L MU MUSIC · 관리자용';
+  $('#l-id-label').textContent = '관리자 이메일';
+  $('#l-id').setAttribute('inputmode', 'email');
+}
 async function start() {
   buildMaps();
   buildTable();
   wire();
+  dressPage();
   paint();
   setInterval(() => { if (S.store) watchUp(); paint(); }, 30000);
   const config = window.ELMU_FIREBASE_CONFIG;
