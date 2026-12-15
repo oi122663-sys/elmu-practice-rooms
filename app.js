@@ -104,7 +104,8 @@ const S = {
     account: false, student: false, loginId: null, profile: null, joining: false },
   fail: false, waiting: false,
   sheetRoom: null, pending: false,
-  backTo: null, wantStart: undefined, members: null, membersFail: false
+  backTo: null, wantStart: undefined, members: null, membersFail: false,
+  upcoming: null, upFail: false, upNames: {}
 };
 const isAdmin = () => !!S.st.isAdmin;
 const profile = () => S.st.profile || null;
@@ -118,12 +119,34 @@ const seesNames = () => isAdmin() || (S.cfg.showNames && !!profile());
 const isMine = b => !!S.st.uid && b.u === S.st.uid;
 const canCancel = b => !!S.store && !!S.st.uid && (isAdmin() || isMine(b));
 const roomItems = id => S.items[id] || [];
-function labelFor(roomId, b) {
-  const d = ((S.names[roomId] || {})[Store.hhmm(b.s)]) || null;
-  if (seesNames() && d && d.name) return { text: String(d.name), note: d.note ? String(d.note) : '' };
-  if (isMine(b)) return { text: '내 예약', note: '' };
-  return { text: '예약됨', note: '' };
+/* b.p 가 참이면 학생이 신청하고 관리자 승인을 기다리는 예약이다 */
+function labelFor(roomId, b, names) {
+  const d = (((names || S.names)[roomId] || {})[Store.hhmm(b.s)]) || null;
+  if (seesNames() && d && d.name) return { text: (b.p ? '대기 · ' : '') + String(d.name), note: d.note ? String(d.note) : '' };
+  if (isMine(b)) return { text: b.p ? '내 신청 · 승인 대기' : '내 예약', note: '' };
+  return { text: b.p ? '승인 대기' : '예약됨', note: '' };
 }
+/* 취소 단추에 쓰는 말: 관리자가 대기 중인 신청을 지우면 거절이다 */
+function cancelWords(b) {
+  if (b.p && isAdmin()) return { idle: '거절', ask: '정말 거절할까요?', done: '신청을 거절했어요. 그 시간은 다시 비었어요.' };
+  if (b.p) return { idle: '신청 취소', ask: '정말 취소할까요?', done: '신청을 취소했어요.' };
+  return { idle: '예약 취소', ask: '정말 취소할까요?', done: '예약을 취소했어요.' };
+}
+/* 오늘부터의 목록: 관리자에게는 승인을 기다리는 신청, 학생에게는 자기 신청과 예약 */
+function upcomingList() {
+  const out = [], now = kstNow(), tree = S.upcoming || {}, admin = isAdmin();
+  for (const date of Object.keys(tree).sort()) {
+    if (date < now.date) continue;
+    for (const r of ROOMS) for (const b of (tree[date][r.id] || [])) {
+      if (date === now.date && b.e <= now.min) continue;
+      if (admin ? !b.p : !isMine(b)) continue;
+      out.push({ date, room: r, b });
+    }
+  }
+  out.sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : x.b.s - y.b.s);
+  return out;
+}
+const hasList = () => !!S.store && !!S.st.uid && S.st.ready && (isAdmin() || !!profile());
 
 /* ---------- 배치도 그리기 ---------- */
 const mapNodes = {};
@@ -240,6 +263,13 @@ function paint() {
   $('#demo-admin').setAttribute('aria-pressed', String(admin));
   $('#btn-settings').hidden = !admin;
   $('#btn-members').hidden = !admin;
+  const reqBtn = $('#btn-requests');
+  reqBtn.hidden = !hasList();
+  if (admin) {
+    const waitN = upcomingList().length;
+    reqBtn.textContent = '승인 대기 ' + waitN + '건';
+    reqBtn.className = 'btn' + (waitN ? ' primary' : '');
+  } else { reqBtn.textContent = '내 신청·예약'; reqBtn.className = 'btn'; }
   const signedIn = S.st.kind === 'firebase' && !!S.st.account;
   $('#btn-login').hidden = !(S.st.kind === 'firebase' && S.st.ready && !signedIn);
   $('#btn-logout').hidden = !signedIn;
@@ -265,13 +295,14 @@ function paint() {
   $('#lg-later').textContent = isToday ? '오늘 뒤에 예약 있음' : '예약 있음';
   if (!$('#map-5').hidden) {
     $('#map-hint').textContent = book
-      ? '방을 누르면 그 방의 예약을 보고 새 예약을 넣을 수 있어요.'
+      ? (admin ? '방을 누르면 그 방의 예약을 보고 새 예약을 넣을 수 있어요.' : '방을 누르면 그 방의 예약을 보고 예약을 신청할 수 있어요.')
       : needsLogin() ? '방을 누르면 그 방의 예약 시간을 볼 수 있어요. 예약하려면 먼저 로그인해 주세요.'
       : '방을 누르면 그 방의 예약 시간을 볼 수 있어요.';
   }
   const offer = book || needsLogin() || needsProfile();
   $('#tt-hint').textContent = book
-    ? '빈 칸을 누르면 그 시간으로 예약을 넣어요. 예약된 칸을 누르면 그 방의 예약을 볼 수 있어요.'
+    ? (admin ? '빈 칸을 누르면 그 시간으로 예약을 넣어요. 예약된 칸을 누르면 그 방의 예약을 볼 수 있어요.'
+      : '빈 칸을 누르면 그 시간으로 예약을 신청해요. 신청은 관리자가 승인하면 확정돼요.')
     : offer ? '색이 칠해진 칸은 예약된 시간이에요. 빈 칸을 눌러 예약하려면 로그인이 필요해요.'
     : '색이 칠해진 칸은 예약된 시간이에요.';
 
@@ -286,7 +317,8 @@ function paint() {
     if (isToday) {
       const cur = list.find(b => b.s <= now.min && now.min < b.e);
       const next = list.find(b => b.s > now.min);
-      if (cur) { cls = 'busy'; st = '사용 중'; dt = hm(cur.e) + '까지'; }
+      if (cur && cur.p) { cls = 'later'; st = '승인 대기'; dt = hm(cur.e) + '까지'; }
+      else if (cur) { cls = 'busy'; st = '사용 중'; dt = hm(cur.e) + '까지'; }
       else if (next) { cls = 'later'; st = '비어 있음'; dt = hm(next.s) + '부터 예약'; free[r.kind]++; }
       else { st = '비어 있음'; free[r.kind]++; }
     } else if (list.length) { cls = 'later'; st = '예약 ' + list.length + '건'; dt = hm(list[0].s) + '부터'; }
@@ -326,7 +358,7 @@ function paint() {
       if (z <= a) continue;
       const lb = labelFor(r.id, b);
       const done = isPast || (isToday && b.e <= now.min);
-      const bar = h('button', { class: 'tt-bar' + (done ? ' done' : isMine(b) ? ' mine' : ''), type: 'button', tabindex: -1, 'data-room': r.id, title: hm(b.s) + '–' + hm(b.e) + ' ' + lb.text, text: lb.text });
+      const bar = h('button', { class: 'tt-bar' + (done ? ' done' : (isMine(b) ? ' mine' : '') + (b.p ? ' pend' : '')), type: 'button', tabindex: -1, 'data-room': r.id, title: hm(b.s) + '–' + hm(b.e) + ' ' + lb.text, text: lb.text });
       bar.style.left = ((a - c.open) / c.slot * cellW + 2) + 'px';
       bar.style.width = Math.max((z - a) / c.slot * cellW - 3, 8) + 'px';
       track.append(bar);
@@ -340,10 +372,11 @@ function paint() {
 
   if (S.sheetRoom) paintRoomSheet(false);
   if (!$('#sheet-members').hidden) paintMembers();
+  if (!$('#sheet-requests').hidden) { if (hasList()) paintRequests(); else closeSheets(); }
 }
 
 /* ---------- 옆 패널 ---------- */
-const SHEETS = ['sheet-room', 'sheet-set', 'sheet-login', 'sheet-members'];
+const SHEETS = ['sheet-room', 'sheet-set', 'sheet-login', 'sheet-members', 'sheet-requests'];
 function showSheet(id) {
   $('#shade').hidden = false;
   for (const k of SHEETS) $('#' + k).hidden = k !== id;
@@ -368,6 +401,7 @@ function openRoom(id, start) {
   S.sheetRoom = id;
   showSheet('sheet-room');
   setMsg('#f-msg', '');
+  setMsg('#sr-msg', '');
   S.backTo = null;
   S.wantStart = start;
   paintRoomSheet(true, start);
@@ -390,14 +424,23 @@ function paintRoomSheet(fresh, preferStart) {
     const lb = labelFor(r.id, b);
     const who = h('div', { class: 'who' }, h('b', { class: 'num', text: hm(b.s) + ' – ' + hm(b.e) }), h('span', { text: lb.text }));
     if (lb.note) who.append(h('small', { text: lb.note }));
-    const li = h('li', { class: isMine(b) ? 'mine' : '' }, who);
+    if (isMine(b) && !isAdmin()) who.append(h('small', { text: b.p ? '관리자 승인을 기다리는 중이에요.' : '승인된 예약이에요.' }));
+    const li = h('li', { class: (isMine(b) ? 'mine' : '') + (b.p ? ' pend' : '') }, who);
     const over = isPast || (isToday && b.e <= now.min);
-    if (canCancel(b) && (isAdmin() || !over)) {
-      const btn = h('button', { class: 'btn danger', type: 'button', 'data-id': b.id, text: '예약 취소' });
-      if (armedId === b.id) { btn.dataset.armed = '1'; btn.textContent = '정말 취소할까요?'; }
-      btn.addEventListener('click', () => onCancel(btn, r.id, b));
-      li.append(btn);
+    const acts = h('div', { class: 'acts' });
+    if (isAdmin() && b.p && !over) {
+      const yes = h('button', { class: 'btn primary', type: 'button', 'data-approve': b.id, text: '승인' });
+      yes.addEventListener('click', () => onApprove(yes, S.date, r.id, b, '#sr-msg'));
+      acts.append(yes);
     }
+    if (canCancel(b) && (isAdmin() || !over)) {
+      const w = cancelWords(b);
+      const btn = h('button', { class: 'btn danger', type: 'button', 'data-id': b.id, text: w.idle });
+      if (armedId === b.id) { btn.dataset.armed = '1'; btn.textContent = w.ask; }
+      btn.addEventListener('click', () => onCancel(btn, S.date, r.id, b, '#sr-msg'));
+      acts.append(btn);
+    }
+    if (acts.childNodes.length) li.append(acts);
     ul.append(li);
   }
 
@@ -419,6 +462,9 @@ function paintRoomSheet(fresh, preferStart) {
   if (wasHidden && !fresh) { fresh = true; preferStart = S.wantStart; }
 
   const me = profile();
+  $('#f-title').textContent = isAdmin() ? '새 예약 넣기' : '예약 신청하기';
+  $('#f-submit').textContent = isAdmin() ? '예약하기' : '신청하기';
+  $('#f-hint').hidden = isAdmin();
   $('#f-name-field').hidden = !isAdmin();
   $('#f-who').hidden = isAdmin() || !me;
   $('#f-who').textContent = me ? '예약자: ' + me.name : '';
@@ -430,8 +476,8 @@ function paintRoomSheet(fresh, preferStart) {
     let chosen = null, firstOk = null;
     for (let t = c.open; t + c.slot <= c.close; t += c.slot) {
       const past = isToday && t + c.slot <= now.min;
-      const taken = overlaps(list, t, t + c.slot);
-      const o = h('option', { value: t, text: hm(t) + (taken ? ' (예약됨)' : past ? ' (지남)' : '') });
+      const hit = list.find(x => x.s < t + c.slot && t < x.e), taken = !!hit;
+      const o = h('option', { value: t, text: hm(t) + (taken ? (hit.p ? ' (승인 대기)' : ' (예약됨)') : past ? ' (지남)' : '') });
       o.disabled = past || taken;
       if (!o.disabled) { if (firstOk == null) firstOk = t; if (t === keep) chosen = t; }
       selS.append(o);
@@ -465,6 +511,7 @@ function errText(e) {
   const code = e && e.code;
   if (code === 'taken') return '방금 이 시간에 다른 예약이 먼저 들어왔어요. 시간을 다시 골라 주세요.';
   if (code === 'denied') return '이 예약은 지금 계정으로 바꿀 수 없어요.';
+  if (code === 'gone') return '그 사이 신청이 취소됐거나 바뀌었어요. 목록을 다시 확인해 주세요.';
   if (code === 'offline') return '연결이 끊겨 있어요. 다시 연결되면 눌러 주세요.';
   if (code === 'slow') return '연결이 느려서 저장됐는지 확인하지 못했어요. 잠시 뒤 시간표에 나타나는지 봐 주세요.';
   if (code === 'noauth') return '아직 준비 중이에요. 잠시 뒤 다시 눌러 주세요.';
@@ -485,35 +532,96 @@ async function onSubmit(ev) {
   if (overlaps(roomItems(roomId), start, end)) { setMsg('#f-msg', '이 시간에는 이미 예약이 있어요. 시간을 다시 골라 주세요.', 'err'); return; }
   S.pending = true;
   $('#f-submit').disabled = true;
+  setMsg('#sr-msg', '');
   setMsg('#f-msg', '저장하는 중이에요.');
   let done = '', failed = null;
   try {
     await S.store.book(date, roomId, start, end, name, note);
     $('#f-name').value = '';
     $('#f-note').value = '';
-    done = hm(start) + ' – ' + hm(end) + ' 예약했어요.';
+    done = hm(start) + ' – ' + hm(end) + (admin ? ' 예약했어요.' : ' 신청했어요. 관리자가 승인하면 확정돼요.');
   } catch (e) { failed = e; }
   S.pending = false;
   paint();
   if (S.sheetRoom === roomId) paintRoomSheet(true);
   if (failed) setMsg('#f-msg', errText(failed), 'err'); else setMsg('#f-msg', done, 'ok');
 }
-async function onCancel(btn, roomId, booking) {
+/* msgSel: 결과를 적을 자리. 방 패널이면 #sr-msg, 목록 패널이면 #rq-msg */
+async function onCancel(btn, date, roomId, booking, msgSel) {
   if (S.pending || !canCancel(booking)) return;
+  const w = cancelWords(booking);
   if (!btn.dataset.armed) {
     btn.dataset.armed = '1';
-    btn.textContent = '정말 취소할까요?';
-    setTimeout(() => { if (btn.isConnected && btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '예약 취소'; } }, 4000);
+    btn.textContent = w.ask;
+    setTimeout(() => { if (btn.isConnected && btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = w.idle; } }, 4000);
     return;
   }
   S.pending = true;
   btn.disabled = true;
   let failed = null;
-  try { await S.store.cancel(S.date, roomId, booking); } catch (e) { failed = e; }
+  try { await S.store.cancel(date, roomId, booking); } catch (e) { failed = e; }
   S.pending = false;
   paint();
   if (S.sheetRoom === roomId) paintRoomSheet(true);
-  if (failed) setMsg('#f-msg', errText(failed), 'err'); else setMsg('#f-msg', '예약을 취소했어요.', 'ok');
+  if (failed) setMsg(msgSel, errText(failed), 'err'); else setMsg(msgSel, w.done, 'ok');
+}
+async function onApprove(btn, date, roomId, booking, msgSel) {
+  if (S.pending || !isAdmin() || !S.store) return;
+  S.pending = true;
+  btn.disabled = true;
+  let failed = null;
+  try { await S.store.approve(date, roomId, booking); } catch (e) { failed = e; }
+  S.pending = false;
+  paint();
+  if (S.sheetRoom === roomId) paintRoomSheet(true);
+  if (failed) setMsg(msgSel, errText(failed), 'err');
+  else setMsg(msgSel, hm(booking.s) + ' – ' + hm(booking.e) + ' 신청을 승인했어요.', 'ok');
+}
+
+/* ---------- 승인 대기 목록 (관리자) · 내 신청과 예약 (학생) ---------- */
+function openRequests() {
+  if (!hasList()) return;
+  S.sheetRoom = null;
+  showSheet('sheet-requests');
+  setMsg('#rq-msg', '');
+  paintRequests();
+  $('#sheet-requests [data-close]').focus();
+}
+function paintRequests() {
+  const admin = isAdmin(), ul = $('#rq-list'), loaded = !!S.upcoming;
+  const list = loaded ? upcomingList() : [];
+  const armed = ul.querySelector('[data-armed]');
+  const armedKey = armed ? armed.dataset.key : null;
+  ul.textContent = '';
+  $('#rq-title').textContent = admin ? '승인 대기' : '내 신청·예약';
+  $('#rq-sub').textContent = !loaded ? '불러오는 중이에요.' : S.upFail ? '목록을 불러오지 못했어요.'
+    : admin ? '승인을 기다리는 신청 ' + list.length + '건' : '오늘부터의 내 신청과 예약 ' + list.length + '건';
+  $('#rq-hint').textContent = admin
+    ? '승인하면 예약이 확정돼요. 거절하면 신청이 지워지고 그 시간이 다시 비어요.'
+    : '관리자가 승인하면 "승인됨"으로 바뀌어요. 거절된 신청은 목록에서 사라지고 그 시간이 다시 비어요.';
+  if (!loaded) return;
+  if (!list.length) ul.append(h('li', { class: 'empty', text: S.upFail ? '잠시 뒤 다시 열어 주세요.' : admin ? '승인을 기다리는 신청이 없어요.' : '오늘부터 잡힌 신청이나 예약이 없어요.' }));
+  for (const it of list) {
+    const b = it.b, key = it.date + '|' + it.room.id + '|' + b.id;
+    const who = h('div', { class: 'who' }, h('b', { text: dateLabel(it.date) + ' · ' + it.room.name }), h('span', { class: 'num', text: hm(b.s) + ' – ' + hm(b.e) }));
+    if (admin) {
+      const d = (((S.upNames[it.date] || {})[it.room.id] || {})[Store.hhmm(b.s)]) || null;
+      who.append(h('span', { text: d && d.name ? String(d.name) : '이름 없음' }));
+      if (d && d.note) who.append(h('small', { text: String(d.note) }));
+    } else who.append(h('small', { text: b.p ? '승인 대기' : '승인됨' }));
+    const acts = h('div', { class: 'acts' });
+    if (admin) {
+      const yes = h('button', { class: 'btn primary', type: 'button', text: '승인' });
+      yes.addEventListener('click', () => onApprove(yes, it.date, it.room.id, b, '#rq-msg'));
+      acts.append(yes);
+    }
+    const w = cancelWords(b);
+    const no = h('button', { class: 'btn danger', type: 'button', 'data-key': key, text: w.idle });
+    if (armedKey === key) { no.dataset.armed = '1'; no.textContent = w.ask; }
+    no.addEventListener('click', () => onCancel(no, it.date, it.room.id, b, '#rq-msg'));
+    acts.append(no);
+    ul.append(h('li', { class: b.p ? 'pend' : 'mine' }, who, acts));
+  }
 }
 
 /* ---------- 운영 설정 ---------- */
@@ -734,6 +842,21 @@ function watchNames() {
   const date = S.date;
   stopNames = S.store.watchNames(date, names => { if (date === S.date) { S.names = names || {}; paint(); } });
 }
+/* 오늘부터의 예약은 목록을 볼 수 있는 사람(관리자, 가입한 학생)만 듣는다. 날짜가 바뀌면 다시 듣는다. */
+let stopUp = null, stopUpNames = null, upKey = '';
+function watchUp() {
+  const want = hasList();
+  const key = want ? [kstNow().date, S.st.uid, isAdmin()].join('|') : '';
+  if (key === upKey) return;
+  upKey = key;
+  if (stopUp) { stopUp(); stopUp = null; }
+  if (stopUpNames) { stopUpNames(); stopUpNames = null; }
+  S.upcoming = null; S.upFail = false; S.upNames = {};
+  if (!want) return;
+  const today = kstNow().date;
+  stopUp = S.store.watchFrom(today, tree => { if (key !== upKey) return; S.upcoming = tree || {}; S.upFail = !tree; paint(); });
+  if (isAdmin()) stopUpNames = S.store.watchNamesFrom(today, n => { if (key !== upKey) return; S.upNames = n || {}; paint(); });
+}
 function setDate(d) {
   S.date = d;
   if (!$('#shade').hidden) closeSheets();
@@ -742,7 +865,7 @@ function setDate(d) {
 }
 function useStore(store) {
   S.store = store;
-  store.subscribe(st => { S.st = st; watchNames(); paint(); });
+  store.subscribe(st => { S.st = st; watchNames(); watchUp(); paint(); });
   store.watchSettings(v => {
     const next = validCfg(v);
     const rebuild = ['open', 'close', 'slot'].some(k => next[k] !== S.cfg[k]);
@@ -762,6 +885,7 @@ function wire() {
   $('#btn-settings').addEventListener('click', openSettings);
   $('#btn-login').addEventListener('click', () => openLogin('login'));
   $('#btn-members').addEventListener('click', openMembers);
+  $('#btn-requests').addEventListener('click', openRequests);
   $('#sr-login').addEventListener('click', () => openLogin(needsProfile() ? 'profile' : 'login'));
   $('#notice-act').addEventListener('click', () => openLogin('profile'));
   $('#tab-login').addEventListener('click', () => showAcct('login'));
@@ -811,7 +935,7 @@ async function start() {
   buildTable();
   wire();
   paint();
-  setInterval(paint, 30000);
+  setInterval(() => { if (S.store) watchUp(); paint(); }, 30000);
   const config = window.ELMU_FIREBASE_CONFIG;
   if (config && config.apiKey && config.databaseURL) {
     try { useStore(await loadFirebase(config)); }

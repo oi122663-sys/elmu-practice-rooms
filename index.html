@@ -161,6 +161,7 @@ button { cursor: pointer; }
 .sw.busy { background: var(--busy-bg); border-color: var(--busy); }
 .sw.later { background: var(--later-bg); border-color: var(--later); }
 .sw.mine { background: var(--accent-bg); border-color: var(--accent); }
+.sw.pend { background: var(--later-bg); border-color: var(--later); border-style: dashed; }
 .hint { margin: 0; font-size: 13px; color: var(--muted); }
 
 /* 배치도 */
@@ -217,6 +218,8 @@ button.tt-cell:hover { background: var(--free-bg); }
   display: block;
 }
 .tt-bar.mine { border-color: var(--accent); background: var(--accent-bg); }
+.tt-bar.pend { border-style: dashed; border-color: var(--later); background: var(--later-bg); }
+.tt-bar.pend.mine { border-color: var(--accent); }
 .tt-bar.done { border-color: var(--muted); background: var(--floor); color: var(--muted); }
 .tt-now { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); z-index: 2; pointer-events: none; }
 
@@ -234,6 +237,9 @@ button.tt-cell:hover { background: var(--free-bg); }
 .blist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .blist li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .blist li.mine { border-color: var(--accent); background: var(--accent-bg); }
+.blist li.pend { border-style: dashed; border-color: var(--later); background: var(--later-bg); }
+.blist li.mine.pend { border-color: var(--accent); }
+.blist .acts { display: flex; gap: 6px; flex: none; }
 .blist .who { display: flex; flex-direction: column; min-width: 0; }
 .blist .who span { overflow-wrap: anywhere; }
 .blist .who small { color: var(--muted); overflow-wrap: anywhere; }
@@ -280,6 +286,7 @@ button.tt-cell:hover { background: var(--free-bg); }
         <button type="button" id="demo-student" aria-pressed="true">학생 화면</button>
         <button type="button" id="demo-admin" aria-pressed="false">관리자 화면</button>
       </div>
+      <button class="btn" id="btn-requests" type="button" hidden>승인 대기</button>
       <button class="btn" id="btn-members" type="button" hidden>학생 목록</button>
       <button class="btn" id="btn-settings" type="button" hidden>운영 설정</button>
       <button class="btn" id="btn-login" type="button" hidden>로그인 · 회원가입</button>
@@ -325,6 +332,7 @@ button.tt-cell:hover { background: var(--free-bg); }
       <h2>5층 방별 시간표</h2>
       <div class="legend">
         <span><i class="sw busy"></i>예약됨</span>
+        <span><i class="sw pend"></i>승인 대기</span>
         <span><i class="sw mine"></i>내 예약</span>
       </div>
     </div>
@@ -343,9 +351,10 @@ button.tt-cell:hover { background: var(--free-bg); }
     <section>
       <h3>이 날 예약</h3>
       <ul class="blist" id="sr-list"></ul>
+      <p class="msg" id="sr-msg" role="status"></p>
     </section>
     <form class="form" id="book-form" autocomplete="off" novalidate>
-      <h3>새 예약 넣기</h3>
+      <h3 id="f-title">새 예약 넣기</h3>
       <div class="row2">
         <div class="field"><label for="f-start">시작 시간</label><select id="f-start"></select></div>
         <div class="field"><label for="f-len">이용 시간</label><select id="f-len"></select></div>
@@ -355,6 +364,7 @@ button.tt-cell:hover { background: var(--free-bg); }
       <div class="field"><label for="f-note">메모 (선택)</label><input id="f-note" type="text" maxlength="60" placeholder="예: 입시곡 연습"></div>
       <button class="btn primary" id="f-submit" type="submit">예약하기</button>
       <p class="msg" id="f-msg" role="status"></p>
+      <p class="hint" id="f-hint" hidden>신청하면 그 시간이 잡히고, 관리자가 승인하면 예약이 확정돼요.</p>
     </form>
     <div class="form" id="sr-gate" hidden>
       <p class="hint" id="sr-readonly"></p>
@@ -375,14 +385,14 @@ button.tt-cell:hover { background: var(--free-bg); }
       <div class="row2">
         <div class="field"><label for="s-slot">예약 단위</label>
           <select id="s-slot"><option value="30">30분</option><option value="60">1시간</option></select></div>
-        <div class="field"><label for="s-max">한 번에 최대</label>
+        <div class="field"><label for="s-max">예약 한 번에 최대</label>
           <select id="s-max">
             <option value="60">1시간</option><option value="120">2시간</option>
             <option value="180">3시간</option><option value="240">4시간</option>
             <option value="0">제한 없음</option>
           </select></div>
       </div>
-      <label class="check" for="s-student"><input type="checkbox" id="s-student"><span>학생이 직접 예약하기<small>끄면 관리자만 예약을 넣고, 학생은 보기만 해요.</small></span></label>
+      <label class="check" for="s-student"><input type="checkbox" id="s-student"><span>학생이 직접 예약 신청하기<small>학생이 신청하면 관리자가 승인해요. 끄면 관리자만 예약을 넣고, 학생은 보기만 해요.</small></span></label>
       <label class="check" for="s-names"><input type="checkbox" id="s-names"><span>학생 화면에 예약자 이름 보이기<small>끄면 학생에게는 "예약됨"으로만 보여요.</small></span></label>
       <button class="btn primary" id="s-submit" type="submit">설정 저장</button>
       <p class="msg" id="s-msg" role="status"></p>
@@ -420,6 +430,16 @@ button.tt-cell:hover { background: var(--free-bg); }
     </form>
   </div>
 
+  <div class="sheet" id="sheet-requests" role="dialog" aria-modal="true" aria-labelledby="rq-title" hidden>
+    <div class="sheet-head">
+      <div><h2 id="rq-title">승인 대기</h2><p id="rq-sub"></p></div>
+      <button class="btn" type="button" data-close>닫기</button>
+    </div>
+    <ul class="blist" id="rq-list"></ul>
+    <p class="msg" id="rq-msg" role="status"></p>
+    <p class="hint" id="rq-hint"></p>
+  </div>
+
   <div class="sheet" id="sheet-members" role="dialog" aria-modal="true" aria-labelledby="sm-title" hidden>
     <div class="sheet-head">
       <div><h2 id="sm-title">학생 목록</h2><p id="sm-sub"></p></div>
@@ -432,7 +452,7 @@ button.tt-cell:hover { background: var(--free-bg); }
 </div>
 
 <script src="config.js"></script>
-<script src="store.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<script src="store.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

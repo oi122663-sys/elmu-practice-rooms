@@ -5,7 +5,9 @@
  *   settings                      운영 시간과 스위치
  *   admins/{uid}: true            관리자 목록 (콘솔에서만 넣는다)
  *   users/{uid}                   가입한 학생 { id, name, at }
- *   slots/{날짜}/{방}/{HHMM}      30분 한 칸 = 노드 하나 { b, u, s, e }
+ *   slots/{날짜}/{방}/{HHMM}      30분 한 칸 = 노드 하나 { b, u, s, e, p }
+ *                                 p: true 는 학생이 신청하고 관리자 승인을 기다리는 칸.
+ *                                 관리자가 승인하면 p가 빠진다. p가 없는 칸은 확정된 예약.
  *   names/{날짜}/{방}/{HHMM}      예약 첫 칸에만 { u, name, note }
  * 30분 한 칸이 노드 하나라서, 이미 있는 칸에는 규칙이 쓰기를 막는다.
  * 여러 칸을 한 번에 쓰므로 한 칸이라도 겹치면 예약 전체가 들어가지 않는다.
@@ -77,8 +79,9 @@
       var list = [], cur = null;
       keys.forEach(function (k) {
         var c = cells[k], t = toMin(k);
-        if (cur && cur.id === String(c.b || '') && cur.u === String(c.u || '') && cur.e === t) { cur.e = t + STEP; cur.keys.push(k); }
-        else { cur = { id: String(c.b || ''), u: String(c.u || ''), s: t, e: t + STEP, keys: [k] }; list.push(cur); }
+        var pend = c.p === true;
+        if (cur && cur.id === String(c.b || '') && cur.u === String(c.u || '') && cur.p === pend && cur.e === t) { cur.e = t + STEP; cur.keys.push(k); }
+        else { cur = { id: String(c.b || ''), u: String(c.u || ''), s: t, e: t + STEP, keys: [k], p: pend }; list.push(cur); }
       });
       if (list.length) out[room] = list;
     });
@@ -86,6 +89,17 @@
   }
   function overlaps(list, a, b) {
     return (list || []).some(function (x) { return x.s < b && a < x.e; });
+  }
+  /* slots 를 날짜째로 받은 덩어리를 { 날짜: { 방: [예약] } } 로 묶는다 */
+  function groupDays(tree) {
+    var out = {};
+    if (!tree || typeof tree !== 'object') return out;
+    Object.keys(tree).forEach(function (d) {
+      if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d)) return;
+      var g = groupDay(tree[d]);
+      if (Object.keys(g).length) out[d] = g;
+    });
+    return out;
   }
 
   /* ---------- Firebase 저장소 ----------
@@ -168,7 +182,13 @@
         if (!st.uid) return Promise.reject(err('noauth'));
         if (!st.live) return Promise.reject(err('offline'));
         var keys = slotKeys(s, e), id = newId(), upd = {};
-        keys.forEach(function (k) { upd['slots/' + date + '/' + room + '/' + k] = { b: id, u: st.uid, s: s, e: e }; });
+        /* 학생이 넣으면 승인 대기로 들어가고, 관리자가 넣으면 바로 확정이다 */
+        var pend = !st.isAdmin;
+        keys.forEach(function (k) {
+          var rec = { b: id, u: st.uid, s: s, e: e };
+          if (pend) rec.p = true;
+          upd['slots/' + date + '/' + room + '/' + k] = rec;
+        });
         upd['names/' + date + '/' + room + '/' + keys[0]] = { u: st.uid, name: name, note: note || '' };
         return withTimeout(fb.update(fb.ref(db), upd), 12000).then(function () { return id; }, function (e2) {
           if (!denied(e2)) throw (e2 && e2.code === 'slow') ? e2 : err('failed');
@@ -189,6 +209,30 @@
           if (denied(e2)) throw err('denied');
           throw (e2 && e2.code === 'slow') ? e2 : err('failed');
         });
+      },
+      /* 관리자 승인: 같은 예약 번호와 같은 학생인 칸에서 p만 뺀다.
+       * 그 사이 신청이 취소됐거나 다른 신청으로 바뀌었으면 규칙이 막고, 'gone'으로 알린다. */
+      approve: function (date, room, booking) {
+        if (!st.uid) return Promise.reject(err('noauth'));
+        if (!st.live) return Promise.reject(err('offline'));
+        var upd = {};
+        booking.keys.forEach(function (k) {
+          upd['slots/' + date + '/' + room + '/' + k] = { b: booking.id, u: booking.u, s: booking.s, e: booking.e };
+        });
+        return withTimeout(fb.update(fb.ref(db), upd), 12000).catch(function (e2) {
+          if (denied(e2)) throw err(st.isAdmin ? 'gone' : 'denied');
+          throw (e2 && e2.code === 'slow') ? e2 : err('failed');
+        });
+      },
+      /* 오늘부터의 예약을 날짜째로 듣는다. 관리자와 가입한 학생만 읽힌다. 막히면 null을 준다. */
+      watchFrom: function (fromDate, cb) {
+        var q = fb.query(fb.ref(db, 'slots'), fb.orderByKey(), fb.startAt(fromDate));
+        return fb.onValue(q, function (s) { cb(groupDays(s.val())); }, function () { cb(null); });
+      },
+      /* 관리자만 읽힌다. 막히면 빈 값을 준다. */
+      watchNamesFrom: function (fromDate, cb) {
+        var q = fb.query(fb.ref(db, 'names'), fb.orderByKey(), fb.startAt(fromDate));
+        return fb.onValue(q, function (s) { cb(s.val() || {}); }, function () { cb({}); });
       },
       saveSettings: function (v) {
         if (!st.live) return Promise.reject(err('offline'));
@@ -250,18 +294,29 @@
     var people = { 'demo-me': { id: 'preview', name: '미리 보기 학생', at: 0 }, 'demo-other': { id: 'sample01', name: '예시 학생 가', at: 0 } };
     var userSubs = [];
     var subs = [], settings = null, days = {}, names = {};
-    var setSubs = [], daySubs = [], nameSubs = [];
+    var setSubs = [], daySubs = [], nameSubs = [], fromSubs = [], nameFromSubs = [];
+    function fromTree(src, fromDate) {
+      var out = {};
+      Object.keys(src).forEach(function (d) { if (d >= fromDate) out[d] = src[d]; });
+      return JSON.parse(JSON.stringify(out));
+    }
     function emit() { subs.slice().forEach(function (f) { f(Object.assign({}, st)); }); }
     function fire() {
       setSubs.forEach(function (f) { f(settings ? Object.assign({}, settings) : null); });
       daySubs.forEach(function (w) { w.cb(groupDay(days[w.date])); });
       nameSubs.forEach(function (w) { w.cb(JSON.parse(JSON.stringify(names[w.date] || {}))); });
       userSubs.forEach(function (f) { f(userList(people)); });
+      fromSubs.forEach(function (w) { w.cb(groupDays(fromTree(days, w.date))); });
+      nameFromSubs.forEach(function (w) { w.cb(fromTree(names, w.date)); });
     }
-    function put(date, room, s, e, uid, name, note) {
+    function put(date, room, s, e, uid, name, note, pend) {
       var id = newId(), keys = slotKeys(s, e);
       days[date] = days[date] || {}; days[date][room] = days[date][room] || {};
-      keys.forEach(function (k) { days[date][room][k] = { b: id, u: uid, s: s, e: e }; });
+      keys.forEach(function (k) {
+        var rec = { b: id, u: uid, s: s, e: e };
+        if (pend) rec.p = true;
+        days[date][room][k] = rec;
+      });
       names[date] = names[date] || {}; names[date][room] = names[date][room] || {};
       names[date][room][keys[0]] = { u: uid, name: name, note: note || '' };
       return id;
@@ -272,7 +327,7 @@
     put(todayDate, 'g03', base + 60, base + 120, 'demo-other', '예시 학생 나', '예시 예약');
     put(todayDate, 'p02', base, base + 90, 'demo-other', '예시 학생 다', '예시 예약');
     put(todayDate, 'p07', base - 30, base + 30, 'demo-other', '예시 학생 라', '예시 예약');
-    put(todayDate, 'p10', base + 120, base + 180, 'demo-other', '예시 학생 마', '예시 예약');
+    put(todayDate, 'p10', base + 120, base + 180, 'demo-other', '예시 학생 마', '예시 신청', true);
 
     function later(fn) { return new Promise(function (resolve, reject) { setTimeout(function () { try { resolve(fn()); } catch (e) { reject(e); } }, 120); }); }
     return {
@@ -287,7 +342,7 @@
           var tree = {}; tree[room] = (days[date] || {})[room];
           if (overlaps(groupDay(tree)[room], s, e)) throw err('taken');
           if (!st.isAdmin && settings && settings.studentBooking === false) throw err('denied');
-          var id = put(date, room, s, e, st.uid, name, note); fire(); return id;
+          var id = put(date, room, s, e, st.uid, name, note, !st.isAdmin); fire(); return id;
         });
       },
       cancel: function (date, room, booking) {
@@ -298,6 +353,18 @@
           fire();
         });
       },
+      approve: function (date, room, booking) {
+        return later(function () {
+          if (!st.isAdmin) throw err('denied');
+          var cells = (days[date] || {})[room] || {};
+          var same = booking.keys.every(function (k) { return cells[k] && cells[k].b === booking.id && cells[k].u === booking.u; });
+          if (!same) throw err('gone');
+          booking.keys.forEach(function (k) { delete cells[k].p; });
+          fire();
+        });
+      },
+      watchFrom: function (fromDate, cb) { var w = { date: fromDate, cb: cb }; fromSubs.push(w); cb(groupDays(fromTree(days, fromDate))); return function () { fromSubs = fromSubs.filter(function (x) { return x !== w; }); }; },
+      watchNamesFrom: function (fromDate, cb) { var w = { date: fromDate, cb: cb }; nameFromSubs.push(w); cb(fromTree(names, fromDate)); return function () { nameFromSubs = nameFromSubs.filter(function (x) { return x !== w; }); }; },
       saveSettings: function (v) { return later(function () { if (!st.isAdmin) throw err('denied'); settings = Object.assign({}, v); fire(); }); },
       watchUsers: function (cb) { userSubs.push(cb); cb(userList(people)); return function () { userSubs = userSubs.filter(function (f) { return f !== cb; }); }; },
       removeUser: function (uid) { return later(function () { if (!st.isAdmin) throw err('denied'); delete people[uid]; fire(); }); },
@@ -310,7 +377,7 @@
 
   var api = {
     STEP: STEP, ROOM_IDS: ROOM_IDS, hhmm: hhmm, toMin: toMin, slotKeys: slotKeys,
-    groupDay: groupDay, overlaps: overlaps, normId: normId, validId: validId, userList: userList,
+    groupDay: groupDay, groupDays: groupDays, overlaps: overlaps, normId: normId, validId: validId, userList: userList,
     makeFirebaseStore: makeFirebaseStore, makeDemoStore: makeDemoStore
   };
   root.ElmuStore = api;
