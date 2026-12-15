@@ -166,6 +166,18 @@
         p.then(function (v) { clearTimeout(t); resolve(v); }, function (e) { clearTimeout(t); reject(e); });
       });
     }
+    /* 꺼 둔 앱에도 알림이 가게, 알릴 일을 줄(events)에 세워 둔다. 1분마다 도는 프로그램이 읽어 휴대폰으로 보내고 지운다.
+     * 줄에 세우지 못해도 하던 일은 그대로 끝낸다: 알림은 덤이다. */
+    function ping(ev, uid) {
+      try {
+        var who = uid || st.uid;
+        if (!who) return;
+        var rec = { u: who, at: fb.serverTimestamp() };
+        Object.keys(ev).forEach(function (k) { if (ev[k] !== undefined && ev[k] !== null && ev[k] !== false) rec[k] = ev[k]; });
+        var p = fb.set(fb.ref(db, 'events/' + newId()), rec);
+        if (p && p.catch) p.catch(function () {});
+      } catch (e) { /* 알림 줄이 막혀 있어도 그냥 넘어간다 */ }
+    }
     function denied(e) {
       var c = String((e && (e.code || e.message)) || '').toLowerCase();
       return c.indexOf('permission') !== -1;
@@ -206,7 +218,10 @@
               if (ownOnDay(snap.val(), st.uid)) throw err('daily');
             }, function (e0) { throw (e0 && e0.code === 'slow') ? e0 : err('failed'); })
           : Promise.resolve();
-        return first.then(function () { return withTimeout(fb.update(fb.ref(db), upd), 12000); }).then(function () { return id; }, function (e2) {
+        return first.then(function () { return withTimeout(fb.update(fb.ref(db), upd), 12000); }).then(function () {
+          if (pend) ping({ k: 'req', to: 'admin', d: date, r: room, s: s, e: e });
+          return id;
+        }, function (e2) {
           if (e2 && e2.code === 'daily') throw e2;
           if (!denied(e2)) throw (e2 && e2.code === 'slow') ? e2 : err('failed');
           /* 막힌 까닭을 가린다: 그 사이 누가 먼저 잡았는지, 아니면 권한이 없는지 */
@@ -222,7 +237,10 @@
         var upd = {};
         booking.keys.forEach(function (k) { upd['slots/' + date + '/' + room + '/' + k] = null; });
         upd['names/' + date + '/' + room + '/' + booking.keys[0]] = null;
-        return withTimeout(fb.update(fb.ref(db), upd), 12000).catch(function (e2) {
+        return withTimeout(fb.update(fb.ref(db), upd), 12000).then(function () {
+          if (!st.isAdmin) ping({ k: 'cancel', to: 'admin', d: date, r: room, s: booking.s, e: booking.e, p: !!booking.p });
+          else if (booking.u && booking.u !== st.uid) ping({ k: booking.p ? 'no' : 'off', to: booking.u, d: date, r: room, s: booking.s, e: booking.e });
+        }).catch(function (e2) {
           if (denied(e2)) throw err('denied');
           throw (e2 && e2.code === 'slow') ? e2 : err('failed');
         });
@@ -236,7 +254,9 @@
         booking.keys.forEach(function (k) {
           upd['slots/' + date + '/' + room + '/' + k] = { b: booking.id, u: booking.u, s: booking.s, e: booking.e };
         });
-        return withTimeout(fb.update(fb.ref(db), upd), 12000).catch(function (e2) {
+        return withTimeout(fb.update(fb.ref(db), upd), 12000).then(function () {
+          if (booking.u && booking.u !== st.uid) ping({ k: 'ok', to: booking.u, d: date, r: room, s: booking.s, e: booking.e });
+        }).catch(function (e2) {
           if (denied(e2)) throw err(st.isAdmin ? 'gone' : 'denied');
           throw (e2 && e2.code === 'slow') ? e2 : err('failed');
         });
@@ -272,7 +292,9 @@
       /* 가입 승인: 그 학생 기록에 ok 만 적는다. 그 사이 기록이 지워졌으면 규칙이 막고, 'gone'으로 알린다. */
       approveUser: function (uid) {
         if (!st.live) return Promise.reject(err('offline'));
-        return withTimeout(fb.set(fb.ref(db, 'users/' + uid + '/ok'), true), 12000).catch(function (e2) {
+        return withTimeout(fb.set(fb.ref(db, 'users/' + uid + '/ok'), true), 12000).then(function () {
+          ping({ k: 'joinok', to: uid });
+        }).catch(function (e2) {
           if (denied(e2)) throw err(st.isAdmin ? 'gone' : 'denied');
           throw (e2 && e2.code === 'slow') ? e2 : err('failed');
         });
@@ -286,7 +308,10 @@
         function end() { st.joining = false; emit(); }
         return fb.createUserWithEmailAndPassword(auth, id + '@' + domain, password).then(function (cred) {
           var rec = { id: id, name: name, at: fb.serverTimestamp() };
-          return withTimeout(fb.set(fb.ref(db, 'users/' + cred.user.uid), rec), 12000).then(end, function () {
+          return withTimeout(fb.set(fb.ref(db, 'users/' + cred.user.uid), rec), 12000).then(function () {
+            ping({ k: 'join', to: 'admin' }, cred.user.uid);
+            end();
+          }, function () {
             end(); throw err('noprofile');
           });
         }, function (e) { end(); throw err(authCode(e, 'failed')); });
@@ -295,7 +320,10 @@
         if (!st.uid || !st.loginId) return Promise.reject(err('noauth'));
         if (!st.live) return Promise.reject(err('offline'));
         var rec = { id: st.loginId, name: name, at: fb.serverTimestamp() };
-        return withTimeout(fb.set(fb.ref(db, 'users/' + st.uid), rec), 12000).catch(function (e2) {
+        var fresh = !st.profile;
+        return withTimeout(fb.set(fb.ref(db, 'users/' + st.uid), rec), 12000).then(function () {
+          if (fresh) ping({ k: 'join', to: 'admin' });
+        }).catch(function (e2) {
           if (denied(e2)) throw err('denied');
           throw (e2 && e2.code === 'slow') ? e2 : err('failed');
         });
@@ -306,6 +334,42 @@
         if (v.indexOf('@') !== -1) email = v;
         else { v = normId(v); if (!validId(v)) return Promise.reject(err('badlogin')); email = v + '@' + domain; }
         return fb.signInWithEmailAndPassword(auth, email, password).catch(function (e) { throw err(authCode(e, 'badlogin')); });
+      },
+      /* ----- 꺼 둔 앱 알림 ----- */
+      app: app,
+      /* 이 기기의 알림 주소를 내 계정 아래에 적어 둔다. 로그아웃할 때 지운다. */
+      savePush: function (dev, token, adminPage) {
+        if (!st.uid) return Promise.reject(err('noauth'));
+        var rec = { t: String(token), at: fb.serverTimestamp() };
+        if (adminPage) rec.a = true;
+        return withTimeout(fb.set(fb.ref(db, 'push/' + st.uid + '/' + dev), rec), 12000);
+      },
+      dropPush: function (dev) {
+        if (!st.uid) return Promise.resolve();
+        return withTimeout(fb.set(fb.ref(db, 'push/' + st.uid + '/' + dev), null), 4000).catch(function () {});
+      },
+      /* 나에게 시험 알림 하나를 줄에 세운다 */
+      pushTest: function () {
+        if (!st.uid) return Promise.reject(err('noauth'));
+        if (!st.live) return Promise.reject(err('offline'));
+        return withTimeout(fb.set(fb.ref(db, 'events/' + newId()), { k: 'test', to: st.uid, u: st.uid, at: fb.serverTimestamp() }), 12000).catch(function (e2) {
+          if (denied(e2)) throw err('denied');
+          throw (e2 && e2.code === 'slow') ? e2 : err('failed');
+        });
+      },
+      /* 알림을 보내는 프로그램이 마지막으로 다녀간 때. 오래됐으면 쉬고 있다는 뜻이다. */
+      watchBeat: function (cb) {
+        return fb.onValue(fb.ref(db, 'status/beat'), function (s) { cb(Number(s.val()) || 0); }, function () { cb(0); });
+      },
+      /* 방 이름을 알림 글에 쓸 수 있게 적어 둔다. 관리자만 적을 수 있다. */
+      syncLabels: function (map) {
+        if (!st.uid || !st.isAdmin) return Promise.resolve(false);
+        return fb.get(fb.ref(db, 'labels')).then(function (snap) {
+          var cur = snap.val() || {};
+          var same = Object.keys(map).length === Object.keys(cur).length && Object.keys(map).every(function (k) { return cur[k] === map[k]; });
+          if (same) return false;
+          return fb.set(fb.ref(db, 'labels'), map).then(function () { return true; });
+        }).catch(function () { return false; });
       },
       signOut: function () { return fb.signOut(auth); }
     };

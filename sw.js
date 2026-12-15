@@ -3,8 +3,8 @@
  *          (2) 알림을 누르면 앱 화면으로 데려온다.
  * 예약 데이터와 로그인 요청에는 손대지 않는다. 그건 언제나 인터넷으로 바로 간다. */
 'use strict';
-const V = 'elmu-v12';
-const SHELL = ['./', 'admin.html', 'config.js', 'store.js?v=12', 'app.js?v=12', 'admin-page.js?v=12', 'logo.png',
+const V = 'elmu-v13';
+const SHELL = ['./', 'admin.html', 'config.js', 'store.js?v=13', 'app.js?v=13', 'admin-page.js?v=13', 'logo.png',
   'manifest.webmanifest', 'admin.webmanifest', 'icons/icon-192.png', 'icons/admin-icon-192.png'];
 const SDK = 'https://www.gstatic.com/firebasejs/';
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
@@ -44,6 +44,17 @@ self.addEventListener('fetch', e => {
     }));
   }
   /* 그 밖(예약 데이터베이스, 로그인)은 그대로 둔다 */
+});
+/* 앱이 꺼져 있을 때 온 소식을 알림으로 띄운다. 글은 보내는 쪽이 정하고, 누르면 갈 곳은 두 화면 중 하나뿐이다. */
+self.addEventListener('push', e => {
+  let d = {};
+  try { const p = e.data ? e.data.json() : {}; d = (p && (p.data || p.notification)) || {}; } catch (err) { d = {}; }
+  const admin = d.url === 'admin.html';
+  const title = typeof d.title === 'string' && d.title ? d.title.slice(0, 60) : '엘뮤 연습실 알림';
+  const body = typeof d.body === 'string' && d.body ? d.body.slice(0, 200) : '새 소식이 있어요. 앱을 열어 확인해 주세요.';
+  const tag = typeof d.tag === 'string' && d.tag ? d.tag.slice(0, 80) : 'elmu-note';
+  e.waitUntil(self.registration.showNotification(title, { body, tag, lang: 'ko', renotify: true,
+    icon: admin ? 'icons/admin-icon-192.png' : 'icons/icon-192.png', data: { url: admin ? 'admin.html' : './' } }));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();

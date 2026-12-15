@@ -583,9 +583,11 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
       <div class="acts-row">
         <button class="btn primary" id="nt-on" type="button">기기 알림 켜기</button>
         <button class="btn" id="nt-test" type="button">시험 알림 보내기</button>
+        <button class="btn" id="nt-far" type="button" hidden>닫아 둔 앱 알림 시험</button>
       </div>
+      <p class="msg" id="nt-far-msg" role="status"></p>
       <label class="check"><input type="checkbox" id="nt-sound" checked><span>알림 소리 켜기<small>새 알림이 오면 짧은 소리가 나요.</small></span></label>
-      <p class="hint">알림은 앱이나 이 화면이 켜져 있는 동안 바로 와요. 꺼 두었다가 다시 열면 그동안 바뀐 것을 알려 드려요.</p>
+      <p class="hint" id="nt-hint">알림은 앱이나 이 화면이 켜져 있는 동안 바로 와요. 꺼 두었다가 다시 열면 그동안 바뀐 것을 알려 드려요.</p>
     </section>
     <section class="card">
       <h3><span class="h-ico ico-list" aria-hidden="true"></span>최근 알림</h3>
@@ -596,8 +598,8 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
 </div>
 
 <script src="config.js"></script>
-<script src="store.js?v=12"></script>
-<script src="admin-page.js?v=12"></script>
-<script src="app.js?v=12"></script>
+<script src="store.js?v=13"></script>
+<script src="admin-page.js?v=13"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@
 
 const Store = window.ElmuStore;
 const FIREBASE_VERSION = '13.4.0';
-const APP_VER = '12';
+const APP_VER = '13';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 고정 자료: 배치도에서 옮긴 방 (단위 cm) ---------- */
@@ -1011,6 +1011,7 @@ function setDate(d) {
 function useStore(store) {
   S.store = store;
   store.subscribe(st => { S.st = st; watchNames(); watchUp(); watchUsers(); paint(); });
+  if (store.watchBeat) store.watchBeat(v => { N.beat = v; if (!$('#sheet-app').hidden) paintApp(); });
   store.watchSettings(v => {
     const next = validCfg(v);
     const rebuild = ['open', 'close', 'slot'].some(k => next[k] !== S.cfg[k]);
@@ -1043,7 +1044,66 @@ const canNotify = () => typeof Notification !== 'undefined';
 const notifyPerm = () => canNotify() ? Notification.permission : 'none';
 const pageShown = () => document.visibilityState !== 'hidden';
 const soundOn = () => LS.get('elmu-sound') !== 'off';
-const N = { key: '', base: null, names: {}, mute: {}, wait: {}, timer: null, log: [], mem: {}, sw: false, prompt: null, barHide: {} };
+const N = { key: '', base: null, names: {}, mute: {}, wait: {}, timer: null, log: [], mem: {}, sw: false, prompt: null, barHide: {},
+  push: '', pushFor: '', beat: 0, labels: false };
+/* ---------- 꺼 둔 앱 알림 ----------
+ * 이 기기의 알림 주소를 내 계정 아래에 적어 두면, 1분마다 도는 프로그램이 새 소식을 휴대폰으로 보내 준다.
+ * 그 프로그램이 다녀간 흔적(beat)이 최근일 때만 "앱을 닫아 두어도 온다"고 말한다. */
+const VAPID_KEY = 'BLMZzlgAuwfEqJ25tPxk9Eve_Fzx3l86aF8vQw5QuqWSF_V_0fzYySWOFuNhbA70jLCPP3e7k2RtZJunuWW9HBY';
+const BEAT_FRESH = 45 * 60000;
+const pushLive = () => !!N.beat && Math.abs(Date.now() - N.beat) < BEAT_FRESH;
+function devId() {
+  let v = LS.get('elmu-dev');
+  if (!v || !/^[a-z0-9]{16}$/.test(v)) {
+    v = '';
+    while (v.length < 16) v += Math.random().toString(36).slice(2);
+    v = v.slice(0, 16);
+    LS.set('elmu-dev', v);
+  }
+  return v;
+}
+async function loadMessaging() {
+  /* 시험할 때는 가짜를 끼워 넣는다 */
+  if (window.ELMU_FIREBASE_SDK) return window.ELMU_FIREBASE_SDK.messaging || null;
+  return import('https://www.gstatic.com/firebasejs/' + FIREBASE_VERSION + '/firebase-messaging.js');
+}
+async function pushSync() {
+  const store = S.store, uid = S.st && S.st.uid;
+  try {
+    if (isDemo() || !store || !store.savePush || !uid || !whoKey() || notifyPerm() !== 'granted' || !N.sw || !NAV.serviceWorker) return;
+    const m = await loadMessaging();
+    if (!m || (m.isSupported && !(await m.isSupported()))) return;
+    const reg = await NAV.serviceWorker.ready;
+    const token = await m.getToken(m.getMessaging(store.app), { vapidKey: VAPID_KEY, serviceWorkerRegistration: reg });
+    if (!token || !S.st || S.st.uid !== uid) return;
+    await store.savePush(devId(), token, ADMIN_PAGE);
+    N.push = uid;
+  } catch (e) { N.push = ''; }
+  if (!$('#sheet-app').hidden) paintApp();
+}
+function pushPoke(who) {
+  if (!who) { N.pushFor = ''; N.push = ''; return; }
+  const key = who + '|' + notifyPerm() + '|' + (N.sw ? 1 : 0);
+  if (key === N.pushFor) return;
+  N.pushFor = key;
+  if (notifyPerm() === 'granted') pushSync();
+}
+async function farTest() {
+  const s = S.store, btn = $('#nt-far');
+  if (!s || !s.pushTest) return;
+  btn.disabled = true;
+  try { await s.pushTest(); setMsg('#nt-far-msg', '시험 알림을 보냈어요. 지금 앱을 닫아 두면 1분 안에 알림이 와요.', 'ok'); }
+  catch (e) { setMsg('#nt-far-msg', '시험 알림을 보내지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.', 'err'); }
+  btn.disabled = false;
+}
+function signOutNow() {
+  const s = S.store;
+  if (!s) return;
+  const out = () => s.signOut();
+  /* 로그아웃한 기기로는 알림이 가지 않게, 나가기 전에 이 기기의 알림 주소를 지운다 */
+  if (N.push && s.dropPush) { N.push = ''; N.pushFor = ''; s.dropPush(devId()).then(out, out); }
+  else out();
+}
 const bkey = (date, roomId, b) => date + '|' + roomId + '|' + b.s;
 const whoKey = () => {
   const st = S.st;
@@ -1089,7 +1149,9 @@ function notifyCheck() {
   N.timer = null;
   const who = whoKey();
   if (who !== N.key) { N.key = who; N.base = who ? loadBase(who) : null; N.names = {}; N.wait = {}; }
+  pushPoke(who);
   if (!who) { setBadge(0); return; }
+  if (isAdmin() && !N.labels && S.store.syncLabels && !isDemo()) { N.labels = true; S.store.syncLabels(Object.fromEntries(ROOMS.map(r => [r.id, r.name]))); }
   const admin = isAdmin(), me = profile(), base = N.base || (N.base = {}), found = [], now = kstNow();
   const future = (k, e) => { const d = k.slice(0, 10); return d > now.date || (d === now.date && e > now.min); };
   let again = false;
@@ -1213,7 +1275,7 @@ async function askNotify() {
     if (p && p.then) await p;
   } catch (e) { /* 아래에서 지금 상태를 다시 읽는다 */ }
   paintApp(); paintAppBar();
-  if (notifyPerm() === 'granted') { const ev = { tone: 'ok', tag: 'on', title: '알림을 켰어요', body: '이제 이렇게 알려 드려요.' }; toast(ev); sysNotify(ev); chime(); }
+  if (notifyPerm() === 'granted') { const ev = { tone: 'ok', tag: 'on', title: '알림을 켰어요', body: '이제 이렇게 알려 드려요.' }; toast(ev); sysNotify(ev); chime(); pushPoke(whoKey()); }
 }
 function testNotify() {
   unlockAudio();
@@ -1286,13 +1348,19 @@ function paintApp() {
   $('#nt-what').textContent = admin ? '학생이 연습실이나 가입을 신청하면, 그리고 신청이나 예약을 취소하면 바로 알려 드려요.'
     : signed ? '신청이 승인되거나 거절되면, 가입이 승인되면 바로 알려 드려요.'
     : ADMIN_PAGE ? '관리자로 로그인하면 학생의 신청을 바로 알려 드려요.' : '로그인하면 신청 결과를 바로 알려 드려요.';
-  const st = perm === 'granted' ? ['기기 알림이 켜져 있어요. 다른 화면을 보고 있을 때도 알림이 떠요.', 'ok']
+  const live = pushLive(), far = !!N.push && live && signed;
+  const st = perm === 'granted' ? [far ? '기기 알림이 켜져 있어요. 앱을 닫아 두어도 알림이 와요.' : '기기 알림이 켜져 있어요. 다른 화면을 보고 있을 때도 알림이 떠요.', 'ok']
     : perm === 'denied' ? ['이 기기에서 알림이 막혀 있어요. 휴대폰이나 브라우저의 설정에서 이 사이트의 알림을 허용해 주세요. 그동안은 화면 안에서만 알려 드려요.', 'err']
-    : perm === 'default' ? ['기기 알림이 아직 꺼져 있어요. 켜 두면 다른 화면을 보고 있을 때도 알림이 떠요.', '']
+    : perm === 'default' ? [live ? '기기 알림이 아직 꺼져 있어요. 켜 두면 앱을 닫아 두어도 알림이 와요.' : '기기 알림이 아직 꺼져 있어요. 켜 두면 다른 화면을 보고 있을 때도 알림이 떠요.', '']
     : DEV.ios && !standalone() ? ['아이폰은 홈 화면에 앱으로 설치한 뒤에 기기 알림을 켤 수 있어요. 지금은 이 화면을 보고 있는 동안 알려 드려요.', '']
     : ['이 브라우저는 기기 알림을 지원하지 않아요. 이 화면을 보고 있는 동안에는 알려 드려요.', ''];
   setMsg('#nt-state', st[0], st[1]);
   $('#nt-on').hidden = perm !== 'default';
+  $('#nt-far').hidden = !far;
+  if (!far) setMsg('#nt-far-msg', '');
+  $('#nt-hint').textContent = far ? '앱이 켜져 있으면 바로, 닫혀 있으면 1분 안쪽으로 알림이 와요. 로그아웃하면 이 기기로는 알림이 오지 않아요.'
+    : live ? '로그인하고 기기 알림을 켜 두면 앱을 닫아 두어도 알림이 와요. 앱이 켜져 있는 동안에는 바로 알려 드려요.'
+    : '알림은 앱이나 이 화면이 켜져 있는 동안 바로 와요. 꺼 두었다가 다시 열면 그동안 바뀐 것을 알려 드려요.';
   $('#nt-sound').checked = soundOn();
   const ul = $('#nt-list');
   ul.textContent = '';
@@ -1323,6 +1391,7 @@ function wireApp() {
   $('#appbar-x').addEventListener('click', () => { const k = $('#appbar').dataset.kind; if (k) { N.barHide[k] = true; LS.set('elmu-bar-' + k, 'x'); } paintAppBar(); });
   $('#nt-on').addEventListener('click', () => { unlockAudio(); askNotify(); });
   $('#nt-test').addEventListener('click', testNotify);
+  $('#nt-far').addEventListener('click', farTest);
   $('#nt-sound').addEventListener('change', () => { LS.set('elmu-sound', $('#nt-sound').checked ? 'on' : 'off'); if ($('#nt-sound').checked) { unlockAudio(); setTimeout(chime, 80); } });
   $('#ap-install').addEventListener('click', async () => {
     const p = N.prompt;
@@ -1348,7 +1417,7 @@ function wireApp() {
 function registerWorker() {
   try {
     if (!NAV.serviceWorker || !/^https:|^http:\/\/localhost/.test(location.href)) return;
-    NAV.serviceWorker.register('sw.js').then(() => { N.sw = true; if (!$('#sheet-app').hidden) paintApp(); }).catch(() => {});
+    NAV.serviceWorker.register('sw.js').then(() => { N.sw = true; notifyPoke(); if (!$('#sheet-app').hidden) paintApp(); }).catch(() => {});
   } catch (e) { /* 서비스 워커가 없는 브라우저에서는 보통 사이트로 쓴다 */ }
 }
 
@@ -1367,7 +1436,7 @@ function wire() {
   $('#tab-join').addEventListener('click', () => showAcct('join'));
   $('#join-form').addEventListener('submit', onJoin);
   $('#profile-form').addEventListener('submit', onProfile);
-  $('#btn-logout').addEventListener('click', () => { if (S.store) S.store.signOut(); });
+  $('#btn-logout').addEventListener('click', signOutNow);
   $('#demo-student').addEventListener('click', () => { if (S.store && S.store.setRole) S.store.setRole('student'); });
   $('#demo-admin').addEventListener('click', () => { if (S.store && S.store.setRole) S.store.setRole('admin'); });
   $('#notice-copy').addEventListener('click', () => {
