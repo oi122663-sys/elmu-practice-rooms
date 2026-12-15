@@ -94,27 +94,27 @@ function validCfg(v) {
   if (typeof v.showNames === 'boolean') c.showNames = v.showNames;
   return c;
 }
-function remember(key, value) {
-  try {
-    if (value === undefined) return localStorage.getItem(key) || '';
-    localStorage.setItem(key, value);
-  } catch (e) { /* 저장이 막힌 브라우저에서는 기억하지 않는다 */ }
-  return '';
-}
-
 /* ---------- 상태 ---------- */
 const S = {
   date: kstNow().date,
   cfg: { ...DEF },
   items: {}, names: {}, dayLoaded: false,
   store: null,
-  st: { kind: 'none', ready: false, live: false, uid: null, isAdmin: false, email: null, authError: null },
+  st: { kind: 'none', ready: false, live: false, uid: null, isAdmin: false, email: null,
+    account: false, student: false, loginId: null, profile: null, joining: false },
   fail: false, waiting: false,
-  sheetRoom: null, pending: false
+  sheetRoom: null, pending: false,
+  backTo: null, wantStart: undefined, members: null, membersFail: false
 };
 const isAdmin = () => !!S.st.isAdmin;
-const canBook = () => !!S.store && !!S.st.uid && (isAdmin() || S.cfg.studentBooking);
-const seesNames = () => isAdmin() || S.cfg.showNames;
+const profile = () => S.st.profile || null;
+/* 예약은 관리자이거나, 가입해서 이름을 등록한 학생만 넣는다 */
+const canBook = () => !!S.store && !!S.st.uid && S.st.ready && (isAdmin() || (S.cfg.studentBooking && !!profile()));
+/* 로그인만 하면 예약할 수 있는 방문자 */
+const needsLogin = () => S.st.kind === 'firebase' && S.st.ready && !S.st.account && S.cfg.studentBooking;
+/* 계정은 있는데 이름을 아직 적지 못한 학생 */
+const needsProfile = () => S.st.kind === 'firebase' && S.st.ready && S.st.account && S.st.student && !isAdmin() && !profile() && !S.st.joining;
+const seesNames = () => isAdmin() || (S.cfg.showNames && !!profile());
 const isMine = b => !!S.st.uid && b.u === S.st.uid;
 const canCancel = b => !!S.store && !!S.st.uid && (isAdmin() || isMine(b));
 const roomItems = id => S.items[id] || [];
@@ -232,14 +232,15 @@ function paint() {
     loading: '예약 정보를 불러오는 중', live: '실시간 연결됨', demo: '미리 보기',
     waiting: '아직 불러오지 못했어요', off: '다시 연결하는 중', fail: '연결하지 못했어요'
   }[ls];
-  const role = $('#role');
-  role.hidden = !S.store || demo;
-  role.textContent = admin ? '관리자' : '학생 화면';
+  const role = $('#role'), me = profile();
+  role.hidden = !S.store || demo || !S.st.ready || !(admin || me);
+  role.textContent = admin ? '관리자' : me ? me.name + ' 님' : '';
   $('#demo-role').hidden = !demo;
   $('#demo-student').setAttribute('aria-pressed', String(!admin));
   $('#demo-admin').setAttribute('aria-pressed', String(admin));
   $('#btn-settings').hidden = !admin;
-  const signedIn = S.st.kind === 'firebase' && S.st.email != null;
+  $('#btn-members').hidden = !admin;
+  const signedIn = S.st.kind === 'firebase' && !!S.st.account;
   $('#btn-login').hidden = !(S.st.kind === 'firebase' && S.st.ready && !signedIn);
   $('#btn-logout').hidden = !signedIn;
 
@@ -249,8 +250,9 @@ function paint() {
   else if (demo) note = '미리 보기예요. 여기서 넣은 예약은 저장되지 않고 화면을 닫으면 사라져요. "예시 학생" 예약은 보기용으로 넣어 둔 것이에요.';
   else if (ls === 'waiting') note = '예약 정보를 아직 불러오지 못했어요. 연결되면 바로 보여 드려요.';
   else if (ls === 'off') note = '연결이 잠시 끊겼어요. 지금 보이는 예약은 최신이 아닐 수 있고, 다시 연결되면 바로 바뀌어요.';
-  else if (signedIn && S.st.ready && !admin) { note = '이 계정은 아직 관리자로 등록되지 않았어요. Firebase 콘솔의 Realtime Database에서 admins 아래에 이 값을 이름으로, true를 값으로 추가해 주세요.'; code = S.st.uid || ''; }
-  else if (S.st.authError) note = '예약을 넣을 준비가 안 됐어요. 지금은 보기만 할 수 있어요. (관리자용: Firebase 콘솔의 Authentication에서 "익명" 로그인을 켜 주세요.)';
+  else if (needsProfile()) note = '가입이 아직 끝나지 않았어요. 이름을 등록하면 예약할 수 있어요.';
+  else if (signedIn && S.st.ready && !admin && !S.st.student) { note = '이 계정은 아직 관리자로 등록되지 않았어요. Firebase 콘솔의 Realtime Database에서 admins 아래에 이 값을 이름으로, true를 값으로 추가해 주세요.'; code = S.st.uid || ''; }
+  $('#notice-act').hidden = !needsProfile();
   $('#notice').hidden = !note;
   $('#notice-text').textContent = note;
   $('#notice-code').hidden = !code;
@@ -264,10 +266,13 @@ function paint() {
   if (!$('#map-5').hidden) {
     $('#map-hint').textContent = book
       ? '방을 누르면 그 방의 예약을 보고 새 예약을 넣을 수 있어요.'
+      : needsLogin() ? '방을 누르면 그 방의 예약 시간을 볼 수 있어요. 예약하려면 먼저 로그인해 주세요.'
       : '방을 누르면 그 방의 예약 시간을 볼 수 있어요.';
   }
+  const offer = book || needsLogin() || needsProfile();
   $('#tt-hint').textContent = book
     ? '빈 칸을 누르면 그 시간으로 예약을 넣어요. 예약된 칸을 누르면 그 방의 예약을 볼 수 있어요.'
+    : offer ? '색이 칠해진 칸은 예약된 시간이에요. 빈 칸을 눌러 예약하려면 로그인이 필요해요.'
     : '색이 칠해진 칸은 예약된 시간이에요.';
 
   // 방 상태
@@ -312,7 +317,7 @@ function paint() {
       const t = c.open + i * c.slot;
       const past = isPast || (isToday && t + c.slot <= now.min);
       const cls = 'tt-cell' + (t % 60 !== 0 ? ' half' : '') + (past ? ' past' : '');
-      if (book && !past && !overlaps(list, t, t + c.slot)) {
+      if (offer && !past && !overlaps(list, t, t + c.slot)) {
         track.append(h('button', { class: cls, type: 'button', tabindex: -1, 'data-room': r.id, 'data-start': t, 'aria-label': r.name + ' ' + hm(t) + ' 예약 넣기' }));
       } else track.append(h('div', { class: cls }));
     }
@@ -334,18 +339,24 @@ function paint() {
   }
 
   if (S.sheetRoom) paintRoomSheet(false);
+  if (!$('#sheet-members').hidden) paintMembers();
 }
 
 /* ---------- 옆 패널 ---------- */
+const SHEETS = ['sheet-room', 'sheet-set', 'sheet-login', 'sheet-members'];
 function showSheet(id) {
   $('#shade').hidden = false;
-  for (const k of ['sheet-room', 'sheet-set', 'sheet-login']) $('#' + k).hidden = k !== id;
+  for (const k of SHEETS) $('#' + k).hidden = k !== id;
+  if (id !== 'sheet-login') clearPasswords();
+  if (id !== 'sheet-members') stopMembers();
 }
+function clearPasswords() { for (const k of ['#l-pw', '#j-pw', '#j-pw2']) $(k).value = ''; }
 function closeSheets() {
   S.sheetRoom = null;
   $('#shade').hidden = true;
-  for (const k of ['sheet-room', 'sheet-set', 'sheet-login']) $('#' + k).hidden = true;
-  $('#l-pw').value = '';
+  for (const k of SHEETS) $('#' + k).hidden = true;
+  clearPasswords();
+  stopMembers();
 }
 function setMsg(sel, text, kind) {
   const m = $(sel);
@@ -357,9 +368,11 @@ function openRoom(id, start) {
   S.sheetRoom = id;
   showSheet('sheet-room');
   setMsg('#f-msg', '');
-  if (!isAdmin() && !$('#f-name').value) $('#f-name').value = remember('elmu-name');
+  S.backTo = null;
+  S.wantStart = start;
   paintRoomSheet(true, start);
-  ($('#book-form').hidden ? $('#sheet-room [data-close]') : ($('#f-name').value ? $('#f-submit') : $('#f-name'))).focus();
+  ($('#book-form').hidden ? ($('#sr-login').hidden ? $('#sheet-room [data-close]') : $('#sr-login'))
+    : (isAdmin() && !$('#f-name').value ? $('#f-name') : $('#f-submit'))).focus();
 }
 function paintRoomSheet(fresh, preferStart) {
   const r = ROOM_BY_ID[S.sheetRoom], now = kstNow(), c = S.cfg;
@@ -388,16 +401,28 @@ function paintRoomSheet(fresh, preferStart) {
     ul.append(li);
   }
 
-  const form = $('#book-form'), ro = $('#sr-readonly');
+  const form = $('#book-form'), ro = $('#sr-readonly'), gate = $('#sr-login');
+  const wasHidden = form.hidden;
   form.hidden = !book || isPast;
-  ro.hidden = !form.hidden;
+  $('#sr-gate').hidden = !form.hidden;
+  const login = !isPast && needsLogin(), nameFirst = !isPast && needsProfile();
+  gate.hidden = !(login || nameFirst);
+  gate.textContent = nameFirst ? '이름 등록' : '로그인 · 회원가입';
   ro.textContent = isPast ? '지난 날짜는 볼 수만 있어요.'
+    : login ? '예약하려면 로그인이 필요해요. 처음이면 회원가입부터 해 주세요.'
+    : nameFirst ? '이름을 등록하면 예약할 수 있어요.'
     : (!S.cfg.studentBooking && !isAdmin()) ? '예약은 학원에 요청해 주세요. 이 화면에서는 예약된 시간만 볼 수 있어요.'
+    : (S.st.kind === 'firebase' && !S.st.ready) ? '확인하는 중이에요.'
     : '지금은 예약을 넣을 수 없고, 예약된 시간만 볼 수 있어요.';
   if (form.hidden) return;
+  /* 로그인하고 돌아왔으면 눌렀던 시간으로 맞춘다 */
+  if (wasHidden && !fresh) { fresh = true; preferStart = S.wantStart; }
 
-  $('#f-name-label').textContent = isAdmin() ? '학생 이름' : '이름';
-  $('#f-name').placeholder = isAdmin() ? '예약하는 학생 이름' : '내 이름';
+  const me = profile();
+  $('#f-name-field').hidden = !isAdmin();
+  $('#f-who').hidden = isAdmin() || !me;
+  $('#f-who').textContent = me ? '예약자: ' + me.name : '';
+  $('#f-name').placeholder = '예약하는 학생 이름';
   const selS = $('#f-start'), selL = $('#f-len');
   if (fresh || document.activeElement !== selS) {
     const keep = fresh ? preferStart : Number(selS.value);
@@ -450,8 +475,9 @@ async function onSubmit(ev) {
   if (S.pending || !canBook() || !S.sheetRoom) return;
   const roomId = S.sheetRoom, date = S.date, c = S.cfg, now = kstNow();
   const start = Number($('#f-start').value), len = Number($('#f-len').value);
-  const name = $('#f-name').value.trim().slice(0, 30), note = $('#f-note').value.trim().slice(0, 60);
-  if (!name) { setMsg('#f-msg', '이름을 적어 주세요.', 'err'); $('#f-name').focus(); return; }
+  const admin = isAdmin(), me = profile();
+  const name = (admin ? $('#f-name').value.trim() : me ? me.name : '').slice(0, 30), note = $('#f-note').value.trim().slice(0, 60);
+  if (!name) { setMsg('#f-msg', '학생 이름을 적어 주세요.', 'err'); $('#f-name').focus(); return; }
   if (!Number.isFinite(start) || !Number.isFinite(len) || len <= 0) { setMsg('#f-msg', '시작 시간과 이용 시간을 골라 주세요.', 'err'); return; }
   const end = start + len;
   if (start < c.open || end > c.close || (c.max > 0 && len > c.max)) { setMsg('#f-msg', '운영 시간 안에서 골라 주세요.', 'err'); return; }
@@ -463,7 +489,7 @@ async function onSubmit(ev) {
   let done = '', failed = null;
   try {
     await S.store.book(date, roomId, start, end, name, note);
-    if (!isAdmin()) remember('elmu-name', name); else $('#f-name').value = '';
+    $('#f-name').value = '';
     $('#f-note').value = '';
     done = hm(start) + ' – ' + hm(end) + ' 예약했어요.';
   } catch (e) { failed = e; }
@@ -529,26 +555,155 @@ async function onSaveSettings(ev) {
   paint();
 }
 
-/* ---------- 관리자 로그인 ---------- */
-function openLogin() {
-  setMsg('#l-msg', '');
+/* ---------- 로그인, 회원가입, 이름 등록 ---------- */
+function acctText(e) {
+  const code = e && e.code;
+  if (code === 'idtaken') return '이미 쓰고 있는 아이디예요. 다른 아이디를 적어 주세요.';
+  if (code === 'badid') return '아이디는 영문 소문자와 숫자로 4~20자여야 해요.';
+  if (code === 'weakpw') return '비밀번호는 6자 이상이어야 해요.';
+  if (code === 'toomany') return '여러 번 틀려서 잠시 막혔어요. 조금 뒤에 다시 해 주세요.';
+  if (code === 'offline') return '연결이 끊겨 있어요. 인터넷 연결을 확인하고 다시 눌러 주세요.';
+  if (code === 'nosignup') return '지금은 가입을 받을 수 없어요. 학원에 알려 주세요.';
+  if (code === 'slow') return '연결이 느려요. 잠시 뒤 다시 눌러 주세요.';
+  return '';
+}
+function showAcct(mode) {
+  const titles = { login: '로그인', join: '회원가입', profile: '이름 등록' };
+  const subs = {
+    login: '가입할 때 정한 아이디와 비밀번호를 적어 주세요.',
+    join: '아이디와 비밀번호를 정하면 바로 예약할 수 있어요.',
+    profile: '가입은 됐고, 이름만 등록하면 끝나요.'
+  };
+  $('#sl-title').textContent = titles[mode];
+  $('#sl-sub').textContent = subs[mode];
+  $('#acct-tabs').hidden = mode === 'profile';
+  $('#tab-login').setAttribute('aria-selected', String(mode === 'login'));
+  $('#tab-join').setAttribute('aria-selected', String(mode === 'join'));
+  $('#login-form').hidden = mode !== 'login';
+  $('#join-form').hidden = mode !== 'join';
+  $('#profile-form').hidden = mode !== 'profile';
+  for (const k of ['#l-msg', '#j-msg', '#p-msg']) setMsg(k, '');
+  ({ login: $('#l-id'), join: $('#j-name'), profile: $('#p-name') })[mode].focus();
+}
+function openLogin(mode) {
+  const back = S.sheetRoom;
   S.sheetRoom = null;
   showSheet('sheet-login');
-  $('#l-email').focus();
+  S.backTo = back;
+  showAcct(mode || 'login');
+}
+/* 로그인이나 가입이 끝나면, 보던 방이 있으면 그 방으로 돌아간다 */
+function acctDone() {
+  const back = S.backTo, start = S.wantStart;
+  closeSheets();
+  if (back) openRoom(back, start);
 }
 async function onLogin(ev) {
   ev.preventDefault();
-  const email = $('#l-email').value.trim(), pw = $('#l-pw').value;
-  if (!email || !pw) { setMsg('#l-msg', '이메일과 비밀번호를 적어 주세요.', 'err'); return; }
+  const who = $('#l-id').value.trim(), pw = $('#l-pw').value;
+  if (!who || !pw) { setMsg('#l-msg', '아이디와 비밀번호를 적어 주세요.', 'err'); return; }
   $('#l-submit').disabled = true;
   setMsg('#l-msg', '로그인하는 중이에요.');
   try {
-    await S.store.signIn(email, pw);
-    closeSheets();
+    await S.store.signIn(who, pw);
+    acctDone();
   } catch (e) {
-    setMsg('#l-msg', '로그인하지 못했어요. 이메일과 비밀번호를 다시 확인해 주세요.', 'err');
+    setMsg('#l-msg', acctText(e) || '로그인하지 못했어요. 아이디와 비밀번호를 다시 확인해 주세요.', 'err');
   }
   $('#l-submit').disabled = false;
+}
+async function onJoin(ev) {
+  ev.preventDefault();
+  const name = $('#j-name').value.trim().slice(0, 30), id = Store.normId($('#j-id').value);
+  const pw = $('#j-pw').value, pw2 = $('#j-pw2').value;
+  if (!name) { setMsg('#j-msg', '이름을 적어 주세요.', 'err'); $('#j-name').focus(); return; }
+  if (!Store.validId(id)) { setMsg('#j-msg', acctText({ code: 'badid' }), 'err'); $('#j-id').focus(); return; }
+  if (pw.length < 6) { setMsg('#j-msg', acctText({ code: 'weakpw' }), 'err'); $('#j-pw').focus(); return; }
+  if (pw !== pw2) { setMsg('#j-msg', '비밀번호 두 칸이 서로 달라요. 다시 적어 주세요.', 'err'); $('#j-pw2').focus(); return; }
+  $('#j-submit').disabled = true;
+  setMsg('#j-msg', '가입하는 중이에요.');
+  try {
+    await S.store.signUp(id, pw, name);
+    $('#j-name').value = ''; $('#j-id').value = '';
+    acctDone();
+  } catch (e) {
+    if (e && e.code === 'noprofile') {
+      /* 계정은 만들어졌고 이름만 적히지 않았다 */
+      clearPasswords();
+      $('#p-name').value = name;
+      showAcct('profile');
+      setMsg('#p-msg', '가입은 됐는데 이름을 저장하지 못했어요. 아래 단추를 한 번 더 눌러 주세요.', 'err');
+    } else setMsg('#j-msg', acctText(e) || '가입하지 못했어요. 잠시 뒤 다시 눌러 주세요.', 'err');
+  }
+  $('#j-submit').disabled = false;
+}
+async function onProfile(ev) {
+  ev.preventDefault();
+  const name = $('#p-name').value.trim().slice(0, 30);
+  if (!name) { setMsg('#p-msg', '이름을 적어 주세요.', 'err'); $('#p-name').focus(); return; }
+  $('#p-submit').disabled = true;
+  setMsg('#p-msg', '저장하는 중이에요.');
+  try {
+    await S.store.saveProfile(name);
+    $('#p-name').value = '';
+    acctDone();
+  } catch (e) {
+    setMsg('#p-msg', acctText(e) || '저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.', 'err');
+  }
+  $('#p-submit').disabled = false;
+}
+
+/* ---------- 학생 목록 (관리자) ---------- */
+const joinFmt = new Intl.DateTimeFormat('ko-KR', { timeZone: TZ, year: 'numeric', month: 'long', day: 'numeric' });
+let stopUsers = null;
+function stopMembers() {
+  if (stopUsers) { stopUsers(); stopUsers = null; }
+  S.members = null;
+}
+function openMembers() {
+  if (!S.store || !isAdmin()) return;
+  stopMembers();
+  S.sheetRoom = null;
+  showSheet('sheet-members');
+  setMsg('#m-msg', '');
+  S.members = null;
+  stopUsers = S.store.watchUsers(list => { S.members = list || []; S.membersFail = !list; paintMembers(); });
+  paintMembers();
+  $('#sheet-members [data-close]').focus();
+}
+function paintMembers() {
+  const ul = $('#m-list'), list = S.members;
+  const armed = ul.querySelector('[data-armed]');
+  const armedId = armed ? armed.dataset.uid : null;
+  ul.textContent = '';
+  $('#sm-sub').textContent = !list ? '불러오는 중이에요.' : S.membersFail ? '목록을 불러오지 못했어요.' : '가입한 학생 ' + list.length + '명';
+  if (!list) return;
+  if (!list.length) ul.append(h('li', { class: 'empty', text: S.membersFail ? '관리자 계정으로 다시 로그인해 주세요.' : '아직 가입한 학생이 없어요.' }));
+  for (const m of list) {
+    const who = h('div', { class: 'who' }, h('b', { text: m.name }), h('span', { class: 'num', text: m.id }));
+    if (m.at) who.append(h('small', { text: joinFmt.format(new Date(m.at)) + ' 가입' }));
+    const btn = h('button', { class: 'btn danger', type: 'button', 'data-uid': m.uid, text: '목록에서 지우기' });
+    if (armedId === m.uid) { btn.dataset.armed = '1'; btn.textContent = '정말 지울까요?'; }
+    btn.addEventListener('click', () => onRemoveMember(btn, m));
+    ul.append(h('li', null, who, btn));
+  }
+}
+async function onRemoveMember(btn, m) {
+  if (S.pending || !isAdmin()) return;
+  if (!btn.dataset.armed) {
+    btn.dataset.armed = '1';
+    btn.textContent = '정말 지울까요?';
+    setTimeout(() => { if (btn.isConnected && btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '목록에서 지우기'; } }, 4000);
+    return;
+  }
+  S.pending = true;
+  btn.disabled = true;
+  let failed = null;
+  try { await S.store.removeUser(m.uid); } catch (e) { failed = e; }
+  S.pending = false;
+  paintMembers();
+  if (failed) setMsg('#m-msg', failed.code === 'denied' ? '관리자 계정만 지울 수 있어요.' : errText(failed), 'err');
+  else setMsg('#m-msg', m.name + ' 학생을 목록에서 지웠어요.', 'ok');
 }
 
 /* ---------- 실시간 구독 ---------- */
@@ -570,7 +725,7 @@ function watchDay() {
 }
 /* 이름은 볼 수 있는 사람이 바뀔 때마다 다시 듣는다: 날짜, 로그인한 사람, 관리자 여부, 이름 보이기 설정 */
 function watchNames() {
-  const key = [S.date, S.st.uid, isAdmin(), S.cfg.showNames].join('|');
+  const key = [S.date, S.st.uid, isAdmin(), S.cfg.showNames, !!profile()].join('|');
   if (key === namesKey) return;
   namesKey = key;
   if (stopNames) { stopNames(); stopNames = null; }
@@ -605,7 +760,14 @@ function wire() {
   $('#d-next').addEventListener('click', () => setDate(addDays(S.date, 1)));
   $('#d-today').addEventListener('click', () => setDate(kstNow().date));
   $('#btn-settings').addEventListener('click', openSettings);
-  $('#btn-login').addEventListener('click', openLogin);
+  $('#btn-login').addEventListener('click', () => openLogin('login'));
+  $('#btn-members').addEventListener('click', openMembers);
+  $('#sr-login').addEventListener('click', () => openLogin(needsProfile() ? 'profile' : 'login'));
+  $('#notice-act').addEventListener('click', () => openLogin('profile'));
+  $('#tab-login').addEventListener('click', () => showAcct('login'));
+  $('#tab-join').addEventListener('click', () => showAcct('join'));
+  $('#join-form').addEventListener('submit', onJoin);
+  $('#profile-form').addEventListener('submit', onProfile);
   $('#btn-logout').addEventListener('click', () => { if (S.store) S.store.signOut(); });
   $('#demo-student').addEventListener('click', () => { if (S.store && S.store.setRole) S.store.setRole('student'); });
   $('#demo-admin').addEventListener('click', () => { if (S.store && S.store.setRole) S.store.setRole('admin'); });

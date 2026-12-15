@@ -4,10 +4,16 @@
  * 데이터 모양 (Firebase Realtime Database)
  *   settings                      운영 시간과 스위치
  *   admins/{uid}: true            관리자 목록 (콘솔에서만 넣는다)
+ *   users/{uid}                   가입한 학생 { id, name, at }
  *   slots/{날짜}/{방}/{HHMM}      30분 한 칸 = 노드 하나 { b, u, s, e }
  *   names/{날짜}/{방}/{HHMM}      예약 첫 칸에만 { u, name, note }
  * 30분 한 칸이 노드 하나라서, 이미 있는 칸에는 규칙이 쓰기를 막는다.
  * 여러 칸을 한 번에 쓰므로 한 칸이라도 겹치면 예약 전체가 들어가지 않는다.
+ *
+ * 학생 계정
+ *   학생은 아이디와 비밀번호로 가입한다. Firebase 로그인은 이메일 꼴만 받으므로
+ *   아이디 뒤에 "@프로젝트 주소"를 붙여서 넘긴다. 실제로 메일이 오가는 주소가 아니다.
+ *   비밀번호는 Firebase 로그인이 맡고, 데이터베이스에는 넣지 않는다.
  */
 (function (root) {
   'use strict';
@@ -31,6 +37,33 @@
     return Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
   }
   function err(code) { var e = new Error(code); e.code = code; return e; }
+
+  var ID_RE = /^[a-z0-9]{4,20}$/;
+  function normId(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
+  function validId(v) { return ID_RE.test(v); }
+  function studentDomain(config) { return String((config && config.authDomain) || 'students.invalid').toLowerCase(); }
+  /* Firebase 로그인 오류를 화면에서 쓰는 짧은 이름으로 바꾼다 */
+  function authCode(e, fallback) {
+    var c = String((e && e.code) || '');
+    if (c.indexOf('email-already-in-use') !== -1) return 'idtaken';
+    if (c.indexOf('weak-password') !== -1 || c.indexOf('password-does-not-meet') !== -1) return 'weakpw';
+    if (c.indexOf('invalid-email') !== -1) return 'badid';
+    if (c.indexOf('network-request-failed') !== -1) return 'offline';
+    if (c.indexOf('too-many-requests') !== -1) return 'toomany';
+    if (c.indexOf('operation-not-allowed') !== -1 || c.indexOf('admin-restricted') !== -1) return 'nosignup';
+    return fallback;
+  }
+  function userList(tree) {
+    var out = [];
+    if (!tree || typeof tree !== 'object') return out;
+    Object.keys(tree).forEach(function (uid) {
+      var v = tree[uid];
+      if (!v || typeof v !== 'object' || !v.name) return;
+      out.push({ uid: uid, id: String(v.id || ''), name: String(v.name), at: typeof v.at === 'number' ? v.at : 0 });
+    });
+    out.sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : (a.id < b.id ? -1 : 1); });
+    return out;
+  }
 
   /* slots/{날짜} 한 덩어리를 방별 예약 목록으로 묶는다.
    * 칸에 적힌 s, e는 믿지 않고, 같은 예약 번호가 이어진 칸으로 길이를 센다. */
@@ -65,29 +98,42 @@
     var auth = fb.getAuth(app);
     if (hooks && hooks.onInit) hooks.onInit(db, auth);
 
-    var st = { kind: 'firebase', ready: false, live: false, uid: null, isAdmin: false, email: null, authError: null };
+    var domain = studentDomain(config);
+    var st = { kind: 'firebase', ready: false, live: false, uid: null, isAdmin: false, email: null,
+      account: false, student: false, loginId: null, profile: null, joining: false };
     var subs = [];
-    var stopAdmin = null;
+    var stopAdmin = null, stopProfile = null;
     function emit() { subs.slice().forEach(function (f) { f(Object.assign({}, st)); }); }
 
     fb.onValue(fb.ref(db, '.info/connected'), function (snap) { st.live = snap.val() === true; emit(); });
 
     fb.onAuthStateChanged(auth, function (user) {
       if (stopAdmin) { stopAdmin(); stopAdmin = null; }
-      if (!user) {
-        st.uid = null; st.isAdmin = false; st.email = null;
-        emit();
-        fb.signInAnonymously(auth).catch(function (e) {
-          st.authError = (e && e.code) || 'auth'; st.ready = true; emit();
-        });
+      if (stopProfile) { stopProfile(); stopProfile = null; }
+      st.uid = null; st.isAdmin = false; st.email = null;
+      st.account = false; st.student = false; st.loginId = null; st.profile = null;
+      if (user && user.isAnonymous) {
+        /* 예전 버전이 남긴 이름 없는 방문자 로그인은 이제 쓰지 않는다 */
+        fb.signOut(auth).catch(function () { st.ready = true; emit(); });
         return;
       }
-      st.uid = user.uid; st.authError = null;
-      if (user.isAnonymous) { st.email = null; st.isAdmin = false; st.ready = true; emit(); return; }
-      st.email = user.email || '';
+      if (!user) { st.ready = true; emit(); return; }
+      var mail = String(user.email || '').toLowerCase(), cut = mail.lastIndexOf('@');
+      st.uid = user.uid; st.email = mail; st.account = true;
+      st.student = cut > 0 && mail.slice(cut + 1) === domain && validId(mail.slice(0, cut));
+      st.loginId = st.student ? mail.slice(0, cut) : null;
+      st.ready = false;
+      var got = { admin: false, profile: false };
+      function settle() { st.ready = got.admin && got.profile; emit(); }
+      emit();
       stopAdmin = fb.onValue(fb.ref(db, 'admins/' + user.uid), function (s) {
-        st.isAdmin = s.val() === true; st.ready = true; emit();
-      }, function () { st.isAdmin = false; st.ready = true; emit(); });
+        st.isAdmin = s.val() === true; got.admin = true; settle();
+      }, function () { st.isAdmin = false; got.admin = true; settle(); });
+      stopProfile = fb.onValue(fb.ref(db, 'users/' + user.uid), function (s) {
+        var v = s.val();
+        st.profile = (v && typeof v === 'object' && v.name) ? { id: String(v.id || ''), name: String(v.name) } : null;
+        got.profile = true; settle();
+      }, function () { st.profile = null; got.profile = true; settle(); });
     });
 
     function withTimeout(p, ms) {
@@ -151,8 +197,46 @@
           throw (e2 && e2.code === 'slow') ? e2 : err('failed');
         });
       },
-      signIn: function (email, password) {
-        return fb.signInWithEmailAndPassword(auth, email, password).catch(function () { throw err('badlogin'); });
+      /* 관리자만 읽힌다. 막히면 null을 준다. */
+      watchUsers: function (cb) {
+        return fb.onValue(fb.ref(db, 'users'), function (s) { cb(userList(s.val())); }, function () { cb(null); });
+      },
+      removeUser: function (uid) {
+        if (!st.live) return Promise.reject(err('offline'));
+        return withTimeout(fb.set(fb.ref(db, 'users/' + uid), null), 12000).catch(function (e2) {
+          if (denied(e2)) throw err('denied');
+          throw (e2 && e2.code === 'slow') ? e2 : err('failed');
+        });
+      },
+      /* 학생 가입: 계정을 만들고 바로 이름을 적어 둔다.
+       * 계정은 만들어졌는데 이름을 적지 못하면 'noprofile'로 알리고, 화면이 이름만 다시 받는다. */
+      signUp: function (id, password, name) {
+        id = normId(id);
+        if (!validId(id)) return Promise.reject(err('badid'));
+        st.joining = true; emit();
+        function end() { st.joining = false; emit(); }
+        return fb.createUserWithEmailAndPassword(auth, id + '@' + domain, password).then(function (cred) {
+          var rec = { id: id, name: name, at: fb.serverTimestamp() };
+          return withTimeout(fb.set(fb.ref(db, 'users/' + cred.user.uid), rec), 12000).then(end, function () {
+            end(); throw err('noprofile');
+          });
+        }, function (e) { end(); throw err(authCode(e, 'failed')); });
+      },
+      saveProfile: function (name) {
+        if (!st.uid || !st.loginId) return Promise.reject(err('noauth'));
+        if (!st.live) return Promise.reject(err('offline'));
+        var rec = { id: st.loginId, name: name, at: fb.serverTimestamp() };
+        return withTimeout(fb.set(fb.ref(db, 'users/' + st.uid), rec), 12000).catch(function (e2) {
+          if (denied(e2)) throw err('denied');
+          throw (e2 && e2.code === 'slow') ? e2 : err('failed');
+        });
+      },
+      /* 학생은 아이디, 관리자는 이메일 주소로 로그인한다 */
+      signIn: function (who, password) {
+        var v = String(who == null ? '' : who).trim(), email;
+        if (v.indexOf('@') !== -1) email = v;
+        else { v = normId(v); if (!validId(v)) return Promise.reject(err('badlogin')); email = v + '@' + domain; }
+        return fb.signInWithEmailAndPassword(auth, email, password).catch(function (e) { throw err(authCode(e, 'badlogin')); });
       },
       signOut: function () { return fb.signOut(auth); }
     };
@@ -161,7 +245,10 @@
   /* ---------- 미리 보기 저장소 ----------
    * 데이터베이스를 아직 연결하지 않았을 때 쓴다. 이 브라우저 안에서만 돌고 저장되지 않는다. */
   function makeDemoStore(todayDate, nowMin) {
-    var st = { kind: 'demo', ready: true, live: true, uid: 'demo-me', isAdmin: false, email: null, authError: null };
+    var st = { kind: 'demo', ready: true, live: true, uid: 'demo-me', isAdmin: false, email: null,
+      account: true, student: true, loginId: 'preview', profile: { id: 'preview', name: '미리 보기 학생' }, joining: false };
+    var people = { 'demo-me': { id: 'preview', name: '미리 보기 학생', at: 0 }, 'demo-other': { id: 'sample01', name: '예시 학생 가', at: 0 } };
+    var userSubs = [];
     var subs = [], settings = null, days = {}, names = {};
     var setSubs = [], daySubs = [], nameSubs = [];
     function emit() { subs.slice().forEach(function (f) { f(Object.assign({}, st)); }); }
@@ -169,6 +256,7 @@
       setSubs.forEach(function (f) { f(settings ? Object.assign({}, settings) : null); });
       daySubs.forEach(function (w) { w.cb(groupDay(days[w.date])); });
       nameSubs.forEach(function (w) { w.cb(JSON.parse(JSON.stringify(names[w.date] || {}))); });
+      userSubs.forEach(function (f) { f(userList(people)); });
     }
     function put(date, room, s, e, uid, name, note) {
       var id = newId(), keys = slotKeys(s, e);
@@ -211,6 +299,10 @@
         });
       },
       saveSettings: function (v) { return later(function () { if (!st.isAdmin) throw err('denied'); settings = Object.assign({}, v); fire(); }); },
+      watchUsers: function (cb) { userSubs.push(cb); cb(userList(people)); return function () { userSubs = userSubs.filter(function (f) { return f !== cb; }); }; },
+      removeUser: function (uid) { return later(function () { if (!st.isAdmin) throw err('denied'); delete people[uid]; fire(); }); },
+      signUp: function () { return Promise.reject(err('nosignup')); },
+      saveProfile: function () { return Promise.reject(err('denied')); },
       signIn: function () { return Promise.reject(err('badlogin')); },
       signOut: function () { return Promise.resolve(); }
     };
@@ -218,7 +310,7 @@
 
   var api = {
     STEP: STEP, ROOM_IDS: ROOM_IDS, hhmm: hhmm, toMin: toMin, slotKeys: slotKeys,
-    groupDay: groupDay, overlaps: overlaps,
+    groupDay: groupDay, overlaps: overlaps, normId: normId, validId: validId, userList: userList,
     makeFirebaseStore: makeFirebaseStore, makeDemoStore: makeDemoStore
   };
   root.ElmuStore = api;
