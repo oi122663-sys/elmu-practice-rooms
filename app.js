@@ -234,10 +234,7 @@ function buildMaps() {
     ...auxRect(5, 1230, 249, 187, 110, true),
     s('text', { class: 'aux-t', x: 1323, y: 312 }, '창고'),
     ...auxRect(5, 1250, 1076, 167, 224, true),
-    s('text', { class: 'aux-t', x: 1333, y: 1196 }, '창고'),
-    s('text', { class: 'aux-t way', x: 580, y: 1008 }, '복도 · 입구'),
-    s('text', { class: 'cap', x: 300, y: 1230 }, '5F FLOOR PLAN  1:100'),
-    s('text', { class: 'cap', x: 300, y: 1264 }, '14,275 × 11,300 mm')
+    s('text', { class: 'aux-t', x: 1333, y: 1196 }, '창고')
   );
   for (const r of ROOMS) {
     const g = s('g', { class: 'room pick free', tabindex: 0, role: 'button', 'data-room': r.id });
@@ -268,9 +265,7 @@ function buildMaps() {
     ...auxRect(1, -88, 391, 130, 739, false),
     s('text', { class: 'aux-t', x: -23, y: 770 }, '발코니'),
     ...auxRect(1, 1468, 143, 300, 987, false),
-    s('text', { class: 'aux-t', x: 1618, y: 640 }, '외부 가든 01'),
-    s('text', { class: 'cap', x: 67, y: 300 }, '1F FLOOR PLAN  1:100'),
-    s('text', { class: 'cap', x: 67, y: 334 }, '14,410 × 11,100 mm')
+    s('text', { class: 'aux-t', x: 1618, y: 640 }, '외부 가든 01')
   );
   for (const [name, x, y, w, hh] of F1) {
     const lesson = name.startsWith('레슨');
