@@ -2,10 +2,17 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>엘뮤 뮤직 연습실 예약 · 디자인 미리 보기</title>
 <meta name="robots" content="noindex">
 <meta name="description" content="엘뮤 뮤직 5층 연습실 예약. 빈 시간을 실시간으로 보고 예약해요.">
+<meta name="theme-color" content="#F5F1E8">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="엘뮤 연습실">
+<link rel="icon" type="image/png" sizes="192x192" href="../icons/icon-192.png">
+<link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" rel="stylesheet">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -277,6 +284,80 @@ button.tt-cell:hover { background: var(--free-bg); }
 .msg { margin: 0; font-size: 13px; min-height: 1.5em; }
 .msg.err { color: var(--busy); }
 .msg.ok { color: var(--free); }
+/* 앱 · 알림 */
+.notice.appbar { background: var(--accent-bg); }
+.notice.appbar span { flex: 1 1 200px; }
+.sheet .card { border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: var(--surface); }
+.sheet .card h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.h-ico { width: 28px; height: 28px; border-radius: 9px; background: var(--accent-bg); flex: none; position: relative; }
+.h-ico::after { content: ""; position: absolute; inset: 6px; background: var(--accent); -webkit-mask: var(--m) center / contain no-repeat; mask: var(--m) center / contain no-repeat; }
+.ico-app { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 1.5h8A2.5 2.5 0 0 1 18.5 4v16a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.500 20V4A2.5 2.5 0 0 1 8 1.5Zm0 2a.5.5 0 0 0-.5.5v16a.5.5 0 0 0 .5.5h8a.5.5 0 0 0 .5-.5V4a.5.5 0 0 0-.5-.5Zm2.5 14.250h3a.75.75 0 0 1 0 1.5h-3a.75.75 0 0 1 0-1.5Z'/%3E%3C/svg%3E"); }
+.ico-bell { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a1.5 1.5 0 0 1 1.5 1.500v.6A6.5 6.5 0 0 1 18.5 10.500v3.300l1.700 2.900A1 1 0 0 1 19.300 18.200H4.700a1 1 0 0 1-.9-1.500l1.700-2.900v-3.300A6.5 6.5 0 0 1 10.500 4.100v-.6A1.5 1.5 0 0 1 12 2ZM9.500 19.500h5a2.500 2.500 0 0 1-5 0Z'/%3E%3C/svg%3E"); }
+.ico-list { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 5.500a1.500 1.500 0 1 1 3 0a1.500 1.500 0 0 1-3 0Zm5.500-1h10a1 1 0 0 1 0 2h-10a1 1 0 0 1 0-2ZM4 12a1.500 1.500 0 1 1 3 0a1.500 1.500 0 0 1-3 0Zm5.500-1h10a1 1 0 0 1 0 2h-10a1 1 0 0 1 0-2ZM4 18.500a1.500 1.500 0 1 1 3 0a1.500 1.500 0 0 1-3 0Zm5.500-1h10a1 1 0 0 1 0 2h-10a1 1 0 0 1 0-2Z'/%3E%3C/svg%3E"); }
+.btn.wide { padding: 12px 14px; border-radius: 12px; font-size: 15px; }
+.steps { margin: 0; padding: 0; list-style: none; counter-reset: step; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.steps li { counter-increment: step; display: flex; gap: 10px; align-items: flex-start; }
+.steps li::before {
+  content: counter(step); flex: none; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700;
+  display: grid; place-items: center; margin-top: 1px; font-variant-numeric: tabular-nums;
+}
+.acts-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.blist .at { color: var(--muted); font-size: 12px; flex: none; font-variant-numeric: tabular-nums; }
+.card .msg:empty { display: none; }
+.card .msg { min-height: 0; }
+
+/* 화면 위에 뜨는 알림 쪽지 */
+.toasts {
+  position: fixed; z-index: 40; top: calc(12px + env(safe-area-inset-top, 0px)); right: calc(12px + env(safe-area-inset-right, 0px));
+  width: min(360px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+}
+.toast {
+  pointer-events: auto; display: flex; gap: 10px; align-items: flex-start;
+  padding: 12px 10px 12px 12px; border-radius: 16px;
+  background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+  box-shadow: 0 2px 4px var(--shadow-a), 0 18px 36px -14px var(--shade);
+}
+.toast.act { cursor: pointer; }
+.toast.ok { border-left-color: var(--free); }
+.toast.off { border-left-color: var(--busy); }
+.toast-ico { flex: none; width: 30px; height: 30px; border-radius: 10px; background: var(--accent-bg); position: relative; }
+.toast-ico::after { content: ""; position: absolute; inset: 7px; background: var(--accent); -webkit-mask: var(--m) center / contain no-repeat; mask: var(--m) center / contain no-repeat;
+  --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a1.5 1.5 0 0 1 1.5 1.500v.6A6.5 6.5 0 0 1 18.5 10.500v3.300l1.700 2.900A1 1 0 0 1 19.300 18.200H4.700a1 1 0 0 1-.9-1.500l1.700-2.900v-3.300A6.5 6.5 0 0 1 10.500 4.100v-.6A1.5 1.5 0 0 1 12 2ZM9.500 19.500h5a2.500 2.500 0 0 1-5 0Z'/%3E%3C/svg%3E"); }
+.toast.ok .toast-ico { background: var(--free-bg); }
+.toast.ok .toast-ico::after { background: var(--free); }
+.toast.off .toast-ico { background: var(--busy-bg); }
+.toast.off .toast-ico::after { background: var(--busy); }
+.toast-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.toast-body b { font-size: 14px; font-weight: 700; }
+.toast-body span { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.toast-x { flex: none; border: 0; background: transparent; color: var(--muted); font-size: 20px; line-height: 1; padding: 2px 8px; border-radius: 8px; }
+.toast-x:hover { background: var(--bg); color: var(--ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .toast { animation: drop .22s ease-out; }
+  @keyframes drop { from { transform: translateY(-10px); opacity: 0; } to { transform: none; opacity: 1; } }
+}
+
+/* 1층 배치도는 가로가 넓어 글씨가 작게 보이므로 키운다 */
+#map-1 .room .nm { font-size: 40px; }
+#map-1 .room.ref .st { font-size: 27px; }
+#map-1 .aux-t { font-size: 28px; }
+
+/* 휴대폰: 손가락으로 누르기 좋게, 화면 가장자리(노치, 홈 막대)를 피해서 */
+body { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); overscroll-behavior-y: none; }
+.wrap { padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px)); }
+.sheet { padding-top: calc(22px + env(safe-area-inset-top, 0px)); padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px)); }
+button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+@media (pointer: coarse) {
+  .btn { padding: 10px 14px; }
+  .date-nav .btn { padding: 8px 14px; }
+  .seg button { padding: 8px 16px; }
+  .field select, .field input { padding: 12px; font-size: 16px; }
+  .tt-track { height: 48px; }
+}
+@media (display-mode: standalone) {
+  .top { padding-top: 12px; }
+}
 @media (max-width: 480px) {
   .logo { width: 96px; }
   .brand { gap: 12px; }
@@ -285,6 +366,9 @@ button.tt-cell:hover { background: var(--free-bg); }
   .date-nav strong { min-width: 0; }
   .panel { padding: 16px 14px; border-radius: 18px; }
   .sheet { border-radius: 0; }
+  .toasts { left: 12px; right: 12px; width: auto; }
+  .top-tools { gap: 6px; }
+  .top-tools .btn, .top-tools .chip { font-size: 13px; padding: 8px 11px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .sheet { animation: slide .16s ease-out; }
@@ -378,12 +462,15 @@ button.tt-cell:hover { background: var(--free-bg); }
       <button class="btn" id="btn-requests" type="button" hidden>승인 대기</button>
       <button class="btn" id="btn-members" type="button" hidden>학생 목록</button>
       <button class="btn" id="btn-settings" type="button" hidden>운영 설정</button>
+      <button class="btn" id="btn-app" type="button">앱 · 알림</button>
       <button class="btn" id="btn-login" type="button" hidden>로그인 · 회원가입</button>
       <button class="btn" id="btn-logout" type="button" hidden>로그아웃</button>
     </div>
   </header>
 
   <p class="notice" id="notice" hidden><span id="notice-text"></span><code id="notice-code" hidden></code><button class="btn" id="notice-copy" type="button" hidden>복사</button><button class="btn" id="notice-act" type="button" hidden>이름 등록</button><a class="btn" id="notice-link" href="./" hidden></a></p>
+
+  <p class="notice appbar" id="appbar" hidden><span id="appbar-text"></span><button class="btn primary" id="appbar-act" type="button">설치 방법 보기</button><button class="btn" id="appbar-x" type="button">닫기</button></p>
 
   <div class="bar">
     <div class="date-nav">
@@ -430,6 +517,8 @@ button.tt-cell:hover { background: var(--free-bg); }
   </section>
 
 </div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
 
 <div class="shade" id="shade" hidden>
   <div class="sheet" id="sheet-room" role="dialog" aria-modal="true" aria-labelledby="sr-title" hidden>
@@ -540,11 +629,41 @@ button.tt-cell:hover { background: var(--free-bg); }
     <p class="hint">가입을 승인한 학생만 예약을 신청할 수 있어요. 거절하거나 목록에서 지운 학생은 다음 로그인 때 이름을 다시 등록하고, 다시 승인을 기다리게 돼요.</p>
     <p class="hint">비밀번호를 잊은 학생은 Firebase 콘솔의 Authentication에서 그 아이디로 시작하는 계정을 지우고, 여기 목록에서도 지운 뒤 다시 가입하게 해 주세요.</p>
   </div>
+  <div class="sheet" id="sheet-app" role="dialog" aria-modal="true" aria-labelledby="ap-title" hidden>
+    <div class="sheet-head">
+      <div><h2 id="ap-title">앱 · 알림</h2><p id="ap-sub">휴대폰 홈 화면에 앱으로 두고, 신청과 승인을 바로 알 수 있어요.</p></div>
+      <button class="btn" type="button" data-close>닫기</button>
+    </div>
+    <section class="card">
+      <h3><span class="h-ico ico-app" aria-hidden="true"></span>휴대폰에 앱으로 두기</h3>
+      <p class="msg" id="ap-state"></p>
+      <button class="btn primary wide" id="ap-install" type="button" hidden>지금 설치하기</button>
+      <ol class="steps" id="ap-steps"></ol>
+      <ul class="blist" id="ap-links"></ul>
+      <p class="msg" id="ap-msg" role="status"></p>
+    </section>
+    <section class="card">
+      <h3><span class="h-ico ico-bell" aria-hidden="true"></span>알림</h3>
+      <p class="hint" id="nt-what"></p>
+      <p class="msg" id="nt-state"></p>
+      <div class="acts-row">
+        <button class="btn primary" id="nt-on" type="button">기기 알림 켜기</button>
+        <button class="btn" id="nt-test" type="button">시험 알림 보내기</button>
+      </div>
+      <label class="check"><input type="checkbox" id="nt-sound" checked><span>알림 소리 켜기<small>새 알림이 오면 짧은 소리가 나요.</small></span></label>
+      <p class="hint">알림은 앱이나 이 화면이 켜져 있는 동안 바로 와요. 꺼 두었다가 다시 열면 그동안 바뀐 것을 알려 드려요.</p>
+    </section>
+    <section class="card">
+      <h3><span class="h-ico ico-list" aria-hidden="true"></span>최근 알림</h3>
+      <ul class="blist" id="nt-list"></ul>
+    </section>
+    <p class="hint" id="ap-ver"></p>
+  </div>
 </div>
 
 <script src="look.js"></script>
 <script src="config.js"></script>
-<script src="store.js?v=11"></script>
-<script src="app.js?v=11"></script>
+<script src="store.js?v=12"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>
