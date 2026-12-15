@@ -25,7 +25,7 @@
       ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
-        ".write": "auth != null && ((auth.uid === $uid && auth.provider === 'password' && newData.exists()) || (root.child('admins').child(auth.uid).val() === true && !newData.exists()))",
+        ".write": "auth != null && ((auth.uid === $uid && auth.token.firebase.sign_in_provider === 'password' && newData.exists()) || (root.child('admins').child(auth.uid).val() === true && !newData.exists()))",
         ".validate": "newData.hasChildren(['id', 'name', 'at'])",
         "id": { ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9]{4,20}$/) && auth.token.email.beginsWith(newData.val() + '@') && (!data.exists() || data.val() === newData.val())" },
         "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 30" },
