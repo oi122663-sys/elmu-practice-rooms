@@ -6,6 +6,7 @@
 
 const Store = window.ElmuStore;
 const FIREBASE_VERSION = '13.4.0';
+const APP_VER = '12';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 고정 자료: 배치도에서 옮긴 방 (단위 cm) ---------- */
@@ -468,10 +469,13 @@ function paint() {
   if (S.sheetRoom) paintRoomSheet(false);
   if (!$('#sheet-members').hidden) paintMembers();
   if (!$('#sheet-requests').hidden) { if (hasList()) paintRequests(); else closeSheets(); }
+  if (!$('#sheet-app').hidden) paintApp();
+  paintAppBar();
+  notifyPoke();
 }
 
 /* ---------- 옆 패널 ---------- */
-const SHEETS = ['sheet-room', 'sheet-set', 'sheet-login', 'sheet-members', 'sheet-requests'];
+const SHEETS = ['sheet-room', 'sheet-set', 'sheet-login', 'sheet-members', 'sheet-requests', 'sheet-app'];
 function showSheet(id) {
   $('#shade').hidden = false;
   for (const k of SHEETS) $('#' + k).hidden = k !== id;
@@ -661,6 +665,7 @@ async function onCancel(btn, date, roomId, booking, msgSel) {
   S.pending = true;
   btn.disabled = true;
   let failed = null;
+  muteKey(date, roomId, booking); /* 내가 한 취소는 나에게 알리지 않는다 */
   try { await S.store.cancel(date, roomId, booking); } catch (e) { failed = e; }
   S.pending = false;
   paint();
@@ -1017,6 +1022,336 @@ function useStore(store) {
   watchDay();
 }
 
+/* ---------- 앱 · 알림 ----------
+ * 알림은 화면에 뜨는 쪽지, 소리, (허용하면) 기기 알림, 앱 아이콘의 숫자로 알린다.
+ * 무엇이 바뀌었는지는 실시간으로 받는 예약 목록을 마지막으로 본 모습과 견주어 찾는다.
+ * 마지막 모습은 이 기기에 간단히 적어 두므로(이름은 적지 않는다), 앱을 다시 열면 그동안 바뀐 것도 알려 준다. */
+const LS = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 저장이 막힌 브라우저에서는 이번 방문 동안만 기억한다 */ } }
+};
+const NAV = typeof navigator !== 'undefined' && navigator ? navigator : {};
+const UA = String(NAV.userAgent || '');
+const DEV = {
+  ios: /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && NAV.maxTouchPoints > 1),
+  android: /Android/.test(UA),
+  samsung: /SamsungBrowser/.test(UA),
+  inApp: /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|FB_IAB|Line\/|DaumApps|everytimeApp/i.test(UA)
+};
+const standalone = () => { try { return (!!window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || NAV.standalone === true; } catch (e) { return false; } };
+const canNotify = () => typeof Notification !== 'undefined';
+const notifyPerm = () => canNotify() ? Notification.permission : 'none';
+const pageShown = () => document.visibilityState !== 'hidden';
+const soundOn = () => LS.get('elmu-sound') !== 'off';
+const N = { key: '', base: null, names: {}, mute: {}, wait: {}, timer: null, log: [], mem: {}, sw: false, prompt: null, barHide: {} };
+const bkey = (date, roomId, b) => date + '|' + roomId + '|' + b.s;
+const whoKey = () => {
+  const st = S.st;
+  if (!S.store || !st.ready || !st.uid) return '';
+  return isAdmin() ? 'a:' + st.uid : profile() ? 's:' + st.uid : '';
+};
+function loadBase(who) {
+  if (isDemo()) return N.mem[who] ? JSON.parse(N.mem[who]) : null;
+  try { const v = JSON.parse(LS.get('elmu-seen:' + who) || 'null'); return v && typeof v === 'object' ? v : null; } catch (e) { return null; }
+}
+function saveBase(who, base) {
+  const text = JSON.stringify(base);
+  if (isDemo()) N.mem[who] = text; else LS.set('elmu-seen:' + who, text);
+}
+/* 오늘부터 남아 있는 예약: 관리자는 전부, 학생은 자기 것만. 값은 [승인 대기 여부, 끝나는 시각] */
+function snapNow(admin) {
+  const b = {}, names = {}, now = kstNow(), tree = S.upcoming || {};
+  for (const date of Object.keys(tree)) {
+    if (date < now.date) continue;
+    for (const r of ROOMS) for (const x of (tree[date][r.id] || [])) {
+      if (date === now.date && x.e <= now.min) continue;
+      if (!admin && !isMine(x)) continue;
+      const k = bkey(date, r.id, x);
+      b[k] = [x.p ? 1 : 0, x.e];
+      if (admin) { const d = (((S.upNames || {})[date] || {})[r.id] || {})[Store.hhmm(x.s)]; if (d && d.name) names[k] = String(d.name); }
+    }
+  }
+  return { b, names };
+}
+function whenText(k, e) {
+  const [date, roomId, s0] = k.split('|'), r = ROOM_BY_ID[roomId];
+  return (r ? r.name : roomId) + ' · ' + dateLabel(date) + ' ' + hm(Number(s0)) + '–' + hm(e);
+}
+function muteKey(date, roomId, b) { N.mute[N.key + '/' + bkey(date, roomId, b)] = Date.now(); }
+function muted(k) {
+  const id = N.key + '/' + k, at = N.mute[id];
+  if (!at) return false;
+  delete N.mute[id];
+  return Date.now() - at < 20000;
+}
+function notifyPoke() { if (!N.timer) N.timer = setTimeout(notifyCheck, 350); }
+function notifyCheck() {
+  N.timer = null;
+  const who = whoKey();
+  if (who !== N.key) { N.key = who; N.base = who ? loadBase(who) : null; N.names = {}; N.wait = {}; }
+  if (!who) { setBadge(0); return; }
+  const admin = isAdmin(), me = profile(), base = N.base || (N.base = {}), found = [], now = kstNow();
+  const future = (k, e) => { const d = k.slice(0, 10); return d > now.date || (d === now.date && e > now.min); };
+  let again = false;
+  if (S.upcoming && !S.upFail) {
+    const cur = snapNow(admin);
+    /* 미리 보기에서는 학생 화면과 관리자 화면을 오가므로, 처음 볼 때 다른 쪽의 기준도 함께 잡아 둔다 */
+    if (isDemo()) { const other = (admin ? 's:' : 'a:') + S.st.uid; if (!N.mem[other]) N.mem[other] = JSON.stringify(admin ? { b: snapNow(false).b, ok: 1 } : { b: snapNow(true).b }); }
+    if (base.b) {
+      for (const k of Object.keys(cur.b)) {
+        const was = base.b[k];
+        if (!was) {
+          if (!admin || !cur.b[k][0]) continue;
+          /* 이름은 예약보다 조금 늦게 올 수 있어 잠깐 기다린다 */
+          if (!cur.names[k] && (N.wait[k] = (N.wait[k] || 0) + 1) <= 4) { delete cur.b[k]; again = true; continue; }
+          delete N.wait[k];
+          found.push({ tone: 'new', open: 'requests', tag: 'n' + k, title: '새 연습실 신청', body: (cur.names[k] ? cur.names[k] + ' · ' : '') + whenText(k, cur.b[k][1]) });
+        } else if (!admin && was[0] && !cur.b[k][0]) {
+          found.push({ tone: 'ok', open: 'requests', tag: 'o' + k, title: '신청이 승인됐어요', body: whenText(k, cur.b[k][1]) + ' 예약이 확정됐어요.' });
+        }
+      }
+      for (const k of Object.keys(base.b)) {
+        if (cur.b[k] || !future(k, base.b[k][1]) || muted(k)) continue;
+        const pend = !!base.b[k][0], when = whenText(k, base.b[k][1]);
+        if (admin) found.push({ tone: 'off', tag: 'c' + k, title: pend ? '신청이 취소됐어요' : '예약이 취소됐어요', body: (N.names[k] ? N.names[k] + ' · ' : '') + when });
+        else found.push({ tone: 'off', open: 'requests', tag: 'c' + k, title: pend ? '신청이 승인되지 않았어요' : '예약이 취소됐어요',
+          body: when + (pend ? ' 신청이 거절됐어요. 다른 시간으로 다시 신청할 수 있어요.' : ' 예약을 관리자가 취소했어요.') });
+      }
+    }
+    for (const k of Object.keys(N.names)) if (cur.b[k] && !cur.names[k]) cur.names[k] = N.names[k];
+    base.b = cur.b; N.names = cur.names;
+  }
+  if (admin && S.members && !S.membersFail) {
+    const curM = S.members.filter(m => !m.ok);
+    if (base.m) for (const m of curM) if (!base.m.includes(m.uid)) found.push({ tone: 'new', open: 'members', tag: 'j' + m.uid, title: '새 가입 신청', body: m.name + (m.id ? ' (' + m.id + ')' : '') + ' 학생이 가입 승인을 기다려요.' });
+    base.m = curM.map(m => m.uid);
+  }
+  if (!admin && me) {
+    if (base.ok === 0 && me.ok === true) found.push({ tone: 'ok', tag: 'ok', title: '가입이 승인됐어요', body: '이제 연습실을 신청할 수 있어요.' });
+    base.ok = me.ok === true ? 1 : 0;
+  }
+  saveBase(who, base);
+  if (found.length) announce(found);
+  setBadge(admin ? upcomingList().length + (S.members ? S.members.filter(m => !m.ok).length : 0) : 0);
+  if (again) notifyPoke();
+}
+/* 한꺼번에 많이 바뀌었으면 앞의 둘만 보여 주고 나머지는 묶는다 */
+function announce(found) {
+  const list = found.length > 3 ? found.slice(0, 2).concat([{ tone: 'new', open: found[2].open, tag: 'more', title: '그 밖의 알림 ' + (found.length - 2) + '건', body: '앱 · 알림의 최근 알림에서 모두 볼 수 있어요.' }]) : found;
+  const at = kstNow();
+  for (const ev of found) N.log.unshift({ title: ev.title, body: ev.body, tone: ev.tone, at: hm(at.min) });
+  N.log.length = Math.min(N.log.length, 20);
+  for (const ev of list) { toast(ev); if (!pageShown()) sysNotify(ev); }
+  chime();
+  if (!$('#sheet-app').hidden) paintApp();
+}
+const toastTimers = [];
+function toast(ev) {
+  const box = $('#toasts');
+  const x = h('button', { class: 'toast-x', type: 'button', 'aria-label': '알림 닫기', text: '×' });
+  const t = h('div', { class: 'toast ' + (ev.tone || 'new') },
+    h('span', { class: 'toast-ico', 'aria-hidden': 'true' }),
+    h('div', { class: 'toast-body' }, h('b', { text: ev.title }), h('span', { text: ev.body })), x);
+  const close = () => { if (t.parentNode) t.remove(); };
+  x.addEventListener('click', e => { if (e.stopPropagation) e.stopPropagation(); close(); });
+  if (ev.open) {
+    t.className += ' act';
+    t.addEventListener('click', () => { close(); if (ev.open === 'members') openMembers(); else if (ev.open === 'app') openApp(); else openRequests(); });
+  }
+  box.append(t);
+  while (box.children.length > 4) box.children[0].remove();
+  /* 화면을 보고 있지 않을 때 온 쪽지는 돌아와서 볼 수 있게 남겨 둔다 */
+  const arm = () => setTimeout(close, 9000);
+  if (pageShown()) arm(); else toastTimers.push(arm);
+}
+let actx = null;
+function unlockAudio() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!actx) actx = new AC();
+    if (actx.state === 'suspended') actx.resume();
+  } catch (e) { /* 소리가 막힌 기기에서는 화면 알림만 쓴다 */ }
+}
+function chime() {
+  try {
+    if (!soundOn() || !actx || actx.state !== 'running') return;
+    const t0 = actx.currentTime;
+    for (const [f, at] of [[659.25, 0], [987.77, .17]]) {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0 + at);
+      g.gain.exponentialRampToValueAtTime(0.2, t0 + at + .02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + .6);
+      o.connect(g); g.connect(actx.destination);
+      o.start(t0 + at); o.stop(t0 + at + .65);
+    }
+  } catch (e) { /* 소리 없이 넘어간다 */ }
+}
+function sysNotify(ev) {
+  try {
+    if (notifyPerm() !== 'granted') return;
+    const icon = ADMIN_PAGE ? 'icons/admin-icon-192.png' : 'icons/icon-192.png';
+    const opt = { body: ev.body, icon, tag: 'elmu-' + (ev.tag || 'note'), lang: 'ko', data: { url: ADMIN_PAGE ? 'admin.html' : './' } };
+    const plain = () => { try { new Notification(ev.title, opt); } catch (e) { /* 휴대폰 브라우저는 이 방법을 막기도 한다 */ } };
+    if (N.sw && NAV.serviceWorker) NAV.serviceWorker.ready.then(reg => reg.showNotification(ev.title, opt)).catch(plain);
+    else plain();
+  } catch (e) { /* 기기 알림이 안 되면 화면 알림만 쓴다 */ }
+}
+let baseTitle = '';
+function setBadge(n) {
+  try {
+    if (baseTitle) document.title = (n ? '(' + n + ') ' : '') + baseTitle;
+    if (n && NAV.setAppBadge) NAV.setAppBadge(n).catch(() => {});
+    else if (!n && NAV.clearAppBadge) NAV.clearAppBadge().catch(() => {});
+  } catch (e) { /* 숫자 표시를 못 하는 기기 */ }
+}
+async function askNotify() {
+  if (!canNotify()) { paintApp(); return; }
+  try {
+    const p = Notification.requestPermission();
+    if (p && p.then) await p;
+  } catch (e) { /* 아래에서 지금 상태를 다시 읽는다 */ }
+  paintApp(); paintAppBar();
+  if (notifyPerm() === 'granted') { const ev = { tone: 'ok', tag: 'on', title: '알림을 켰어요', body: '이제 이렇게 알려 드려요.' }; toast(ev); sysNotify(ev); chime(); }
+}
+function testNotify() {
+  unlockAudio();
+  const ev = { tone: 'new', tag: 'test', title: '시험 알림이에요', body: isAdmin() ? '학생이 신청하면 이렇게 알려 드려요.' : '승인 결과가 나오면 이렇게 알려 드려요.' };
+  toast(ev); sysNotify(ev);
+  setTimeout(chime, 80);
+}
+function pageUrl(admin) {
+  try { const u = new URL(admin ? 'admin.html' : './', location.href); u.search = ''; u.hash = ''; return u.href; } catch (e) { return ''; }
+}
+function installSteps() {
+  if (standalone()) return { state: '지금 앱으로 열려 있어요. 홈 화면의 엘뮤 아이콘으로 언제든 다시 열 수 있어요.', kind: 'ok', steps: [] };
+  if (DEV.inApp) return { state: '지금은 카카오톡 같은 다른 앱 안에서 열린 화면이라, 여기서는 설치할 수 없어요.', kind: '', steps: [
+    '화면 위나 아래의 점 세 개(⋮) 또는 공유 단추를 눌러요.',
+    DEV.ios ? '"Safari로 열기"를 골라요.' : '"다른 브라우저로 열기"를 골라요.',
+    '새로 열린 화면에서 "앱 · 알림"을 다시 눌러 설치해요.'] };
+  if (DEV.ios) return { state: '아이폰과 아이패드는 Safari에서 홈 화면에 추가하면 앱이 돼요.', kind: '', steps: [
+    'Safari로 이 주소를 열어요.',
+    '화면 아래의 공유 단추(네모에서 화살표가 위로 나오는 모양)를 눌러요.',
+    '목록을 내려 "홈 화면에 추가"를 누르고, 오른쪽 위 "추가"를 눌러요.',
+    '홈 화면에 생긴 엘뮤 아이콘으로 열어요.'] };
+  if (DEV.android) return { state: N.prompt ? '아래 단추를 누르면 바로 설치돼요.' : '안드로이드 휴대폰은 홈 화면에 추가하면 앱이 돼요.', kind: '', steps: DEV.samsung ? [
+    '화면 아래 오른쪽의 줄 세 개(≡)를 눌러요.',
+    '"현재 페이지 추가"를 누르고 "홈 화면"을 골라요.',
+    '홈 화면에 생긴 엘뮤 아이콘으로 열어요.'] : [
+    'Chrome으로 이 주소를 열어요.',
+    '오른쪽 위의 점 세 개(⋮)를 눌러요.',
+    '"홈 화면에 추가" 또는 "앱 설치"를 눌러요.',
+    '홈 화면에 생긴 엘뮤 아이콘으로 열어요.'] };
+  return { state: N.prompt ? '아래 단추를 누르면 이 컴퓨터에 앱으로 설치돼요.' : '휴대폰에서 아래 주소를 열면 홈 화면에 앱으로 둘 수 있어요.', kind: '', steps: [
+    '휴대폰으로 아래 주소를 열어요. 주소 복사를 눌러 카카오톡으로 보내면 편해요.',
+    '휴대폰에서 "앱 · 알림"을 누르면 그 휴대폰에 맞는 설치 방법이 나와요.',
+    '컴퓨터에서는 Chrome이나 Edge 주소창 오른쪽의 설치 단추를 누르면 창 하나짜리 앱으로 쓸 수 있어요.'] };
+}
+function openApp() {
+  S.sheetRoom = null;
+  showSheet('sheet-app');
+  setMsg('#ap-msg', '');
+  paintApp();
+  $('#sheet-app [data-close]').focus();
+}
+function paintApp() {
+  const admin = isAdmin(), ins = installSteps(), demo = isDemo();
+  setMsg('#ap-state', ins.state, ins.kind);
+  $('#ap-install').hidden = !N.prompt || standalone();
+  const ol = $('#ap-steps');
+  ol.textContent = '';
+  ol.hidden = !ins.steps.length;
+  for (const t of ins.steps) ol.append(h('li', { text: t }));
+  const links = $('#ap-links');
+  links.textContent = '';
+  const rows = ADMIN_PAGE || (demo && admin) ? [['학생용 주소', pageUrl(false)], ['관리자용 주소', pageUrl(true)]] : [['이 앱의 주소', pageUrl(false)]];
+  for (const [label, url] of rows) {
+    if (!url) continue;
+    const copy = h('button', { class: 'btn', type: 'button', text: '주소 복사' });
+    copy.addEventListener('click', () => {
+      try { NAV.clipboard.writeText(url).then(() => { copy.textContent = '복사했어요'; }, () => { setMsg('#ap-msg', '복사하지 못했어요. 주소를 길게 눌러 복사해 주세요.', 'err'); }); }
+      catch (e) { setMsg('#ap-msg', '복사하지 못했어요. 주소를 길게 눌러 복사해 주세요.', 'err'); }
+    });
+    const acts = h('div', { class: 'acts' }, copy);
+    if (NAV.share) {
+      const share = h('button', { class: 'btn', type: 'button', text: '보내기' });
+      share.addEventListener('click', () => { try { NAV.share({ title: '엘뮤 뮤직 연습실 예약', url }).catch(() => {}); } catch (e) { /* 보내기 창을 닫은 경우 */ } });
+      acts.append(share);
+    }
+    links.append(h('li', null, h('div', { class: 'who' }, h('span', { text: label }), h('small', { text: url })), acts));
+  }
+  // 알림
+  const signed = !!whoKey(), perm = notifyPerm();
+  $('#nt-what').textContent = admin ? '학생이 연습실이나 가입을 신청하면, 그리고 신청이나 예약을 취소하면 바로 알려 드려요.'
+    : signed ? '신청이 승인되거나 거절되면, 가입이 승인되면 바로 알려 드려요.'
+    : ADMIN_PAGE ? '관리자로 로그인하면 학생의 신청을 바로 알려 드려요.' : '로그인하면 신청 결과를 바로 알려 드려요.';
+  const st = perm === 'granted' ? ['기기 알림이 켜져 있어요. 다른 화면을 보고 있을 때도 알림이 떠요.', 'ok']
+    : perm === 'denied' ? ['이 기기에서 알림이 막혀 있어요. 휴대폰이나 브라우저의 설정에서 이 사이트의 알림을 허용해 주세요. 그동안은 화면 안에서만 알려 드려요.', 'err']
+    : perm === 'default' ? ['기기 알림이 아직 꺼져 있어요. 켜 두면 다른 화면을 보고 있을 때도 알림이 떠요.', '']
+    : DEV.ios && !standalone() ? ['아이폰은 홈 화면에 앱으로 설치한 뒤에 기기 알림을 켤 수 있어요. 지금은 이 화면을 보고 있는 동안 알려 드려요.', '']
+    : ['이 브라우저는 기기 알림을 지원하지 않아요. 이 화면을 보고 있는 동안에는 알려 드려요.', ''];
+  setMsg('#nt-state', st[0], st[1]);
+  $('#nt-on').hidden = perm !== 'default';
+  $('#nt-sound').checked = soundOn();
+  const ul = $('#nt-list');
+  ul.textContent = '';
+  for (const ev of N.log) ul.append(h('li', { class: ev.tone === 'ok' ? 'mine' : ev.tone === 'off' ? '' : 'pend' },
+    h('div', { class: 'who' }, h('span', { text: ev.title }), h('small', { text: ev.body })), h('small', { class: 'at', text: ev.at })));
+  if (!N.log.length) ul.append(h('li', { class: 'empty', text: '아직 알림이 없어요. 새 알림이 오면 여기에 모여요.' }));
+  $('#ap-ver').textContent = '앱 버전 ' + APP_VER + (demo ? ' · 미리 보기' : N.sw ? ' · 빠르게 열기 준비됨' : '');
+}
+/* 머리말 아래 한 줄: 휴대폰이면 설치를, 로그인했으면 알림 켜기를 한 번 권한다 */
+function appBarKind() {
+  if (isDemo()) return '';
+  if (!standalone() && (DEV.ios || DEV.android || N.prompt) && !N.barHide.install && LS.get('elmu-bar-install') !== 'x') return 'install';
+  if (whoKey() && notifyPerm() === 'default' && !N.barHide.notify && LS.get('elmu-bar-notify') !== 'x') return 'notify';
+  return '';
+}
+function paintAppBar() {
+  const kind = appBarKind(), bar = $('#appbar');
+  bar.hidden = !kind;
+  if (!kind) return;
+  bar.dataset.kind = kind;
+  $('#appbar-text').textContent = kind === 'install' ? '휴대폰 홈 화면에 앱으로 두면 더 편하게 쓸 수 있어요.'
+    : isAdmin() ? '새 신청을 놓치지 않게 알림을 켜 둘까요?' : '승인 결과를 바로 알 수 있게 알림을 켜 둘까요?';
+  $('#appbar-act').textContent = kind === 'install' ? '설치 방법 보기' : '알림 켜기';
+}
+function wireApp() {
+  $('#btn-app').addEventListener('click', openApp);
+  $('#appbar-act').addEventListener('click', () => { if ($('#appbar').dataset.kind === 'notify') askNotify(); else openApp(); });
+  $('#appbar-x').addEventListener('click', () => { const k = $('#appbar').dataset.kind; if (k) { N.barHide[k] = true; LS.set('elmu-bar-' + k, 'x'); } paintAppBar(); });
+  $('#nt-on').addEventListener('click', () => { unlockAudio(); askNotify(); });
+  $('#nt-test').addEventListener('click', testNotify);
+  $('#nt-sound').addEventListener('change', () => { LS.set('elmu-sound', $('#nt-sound').checked ? 'on' : 'off'); if ($('#nt-sound').checked) { unlockAudio(); setTimeout(chime, 80); } });
+  $('#ap-install').addEventListener('click', async () => {
+    const p = N.prompt;
+    if (!p) return;
+    N.prompt = null;
+    try { p.prompt(); await p.userChoice; } catch (e) { /* 설치 창을 닫은 경우 */ }
+    paintApp(); paintAppBar();
+  });
+  /* 소리는 한 번이라도 화면을 누른 뒤에만 낼 수 있다 */
+  document.addEventListener('pointerdown', unlockAudio);
+  document.addEventListener('keydown', unlockAudio);
+  document.addEventListener('visibilitychange', () => {
+    if (!pageShown()) return;
+    for (const arm of toastTimers.splice(0)) arm();
+    notifyPoke();
+  });
+  if (window.addEventListener) {
+    window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); N.prompt = e; paintAppBar(); if (!$('#sheet-app').hidden) paintApp(); });
+    window.addEventListener('appinstalled', () => { N.prompt = null; paintAppBar(); if (!$('#sheet-app').hidden) paintApp(); });
+  }
+}
+/* 화면 파일을 보관하고 알림을 띄워 주는 서비스 워커. 미리 보기에서는 쓰지 않는다. */
+function registerWorker() {
+  try {
+    if (!NAV.serviceWorker || !/^https:|^http:\/\/localhost/.test(location.href)) return;
+    NAV.serviceWorker.register('sw.js').then(() => { N.sw = true; if (!$('#sheet-app').hidden) paintApp(); }).catch(() => {});
+  } catch (e) { /* 서비스 워커가 없는 브라우저에서는 보통 사이트로 쓴다 */ }
+}
+
 /* ---------- 시작 ---------- */
 function wire() {
   $('#d-prev').addEventListener('click', () => setDate(addDays(S.date, -1)));
@@ -1060,6 +1395,7 @@ function wire() {
   };
   tabs[5].addEventListener('click', () => showFloor('5'));
   tabs[1].addEventListener('click', () => showFloor('1'));
+  wireApp();
 }
 async function loadFirebase(config) {
   /* 시험할 때는 가짜 Firebase를 끼워 넣는다 */
@@ -1083,10 +1419,12 @@ async function start() {
   buildTable();
   wire();
   dressPage();
+  baseTitle = document.title || '';
   paint();
   setInterval(() => { if (S.store) watchUp(); paint(); }, 30000);
   const config = window.ELMU_FIREBASE_CONFIG;
   if (config && config.apiKey && config.databaseURL) {
+    registerWorker();
     try { useStore(await loadFirebase(config)); }
     catch (e) { S.fail = true; paint(); }
   } else {

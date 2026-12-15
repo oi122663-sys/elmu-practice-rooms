@@ -1,0 +1,32 @@
+{
+  "name": "엘뮤 뮤직 연습실 관리자",
+  "short_name": "엘뮤 관리자",
+  "description": "엘뮤 뮤직 연습실 신청을 보고 승인하는 관리자용 화면이에요.",
+  "lang": "ko",
+  "dir": "ltr",
+  "start_url": "./admin.html",
+  "scope": "./admin.html",
+  "display": "standalone",
+  "background_color": "#F2F6FA",
+  "theme_color": "#F2F6FA",
+  "icons": [
+    {
+      "src": "icons/admin-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/admin-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/admin-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
