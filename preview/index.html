@@ -3,11 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>엘뮤 뮤직 연습실 예약 · 색감 미리 보기</title>
+<title>엘뮤 뮤직 연습실 예약 · 디자인 미리 보기</title>
 <meta name="robots" content="noindex">
 <meta name="description" content="엘뮤 뮤직 5층 연습실 예약. 빈 시간을 실시간으로 보고 예약해요.">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Gowun+Batang:wght@700&display=swap" rel="stylesheet">
 <style>
 /* 배치: 위에 지금 상태 요약, 가운데 배치도, 아래 방별 시간표. 예약 입력은 옆에서 열리는 패널 하나.
    색은 아래 :root 값만 바꾸면 전체가 함께 바뀐다. 밝은 화면 하나로만 보인다. */
@@ -33,6 +36,9 @@
   --shadow-a: rgba(31, 42, 68, .05);
   --shadow-b: rgba(31, 42, 68, .16);
   --font-body: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+  --font-head: var(--font-body);
+  --track: -.01em;
+  --track-head: -.025em;
   --font-mono: var(--font-body);
   color-scheme: light;
 }
@@ -47,7 +53,7 @@ body {
   font-family: var(--font-body);
   font-size: 15px;
   line-height: 1.5;
-  letter-spacing: -.01em;
+  letter-spacing: var(--track);
   -webkit-font-smoothing: antialiased;
 }
 button, select, input { font: inherit; color: inherit; letter-spacing: inherit; }
@@ -76,7 +82,7 @@ button { cursor: pointer; }
 }
 .brand-text { display: flex; flex-direction: column; gap: 1px; padding-left: 14px; border-left: 1px solid var(--line); min-width: 0; }
 .brand small { color: var(--accent); font-size: 12px; font-weight: 600; }
-.brand h1 { margin: 0; font-size: 23px; font-weight: 700; line-height: 1.2; letter-spacing: -.03em; }
+.brand h1 { font-family: var(--font-head); margin: 0; font-size: 23px; font-weight: 700; line-height: 1.2; letter-spacing: var(--track-head); }
 .top-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .chip {
   display: inline-flex; align-items: center; gap: 7px;
@@ -116,7 +122,7 @@ a.btn { display: inline-block; color: inherit; text-decoration: none; }
 /* 날짜와 요약 */
 .bar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; }
 .date-nav { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.date-nav strong { font-size: 20px; font-weight: 700; letter-spacing: -.02em; min-width: 9em; text-align: center; font-variant-numeric: tabular-nums; }
+.date-nav strong { font-family: var(--font-head); font-size: 20px; font-weight: 700; letter-spacing: var(--track-head); min-width: 9em; text-align: center; font-variant-numeric: tabular-nums; }
 .date-nav .btn { padding: 6px 12px; border-radius: 999px; }
 .summary { display: flex; flex-wrap: wrap; gap: 8px; }
 .stat {
@@ -136,7 +142,7 @@ a.btn { display: inline-block; color: inherit; text-decoration: none; }
   box-shadow: 0 1px 2px var(--shadow-a), 0 16px 32px -20px var(--shadow-b);
 }
 .panel-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
-.panel-head h2 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -.02em; }
+.panel-head h2 { font-family: var(--font-head); margin: 0; font-size: 18px; font-weight: 700; letter-spacing: var(--track-head); }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .sw { width: 14px; height: 14px; border-radius: 5px; border: 1.5px solid; flex: none; }
@@ -156,7 +162,7 @@ a.btn { display: inline-block; color: inherit; text-decoration: none; }
 .map .aux-t { fill: var(--muted); font-size: 22px; text-anchor: middle; }
 .map .cap { fill: var(--muted); font-size: 20px; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
 .map .room rect { stroke-width: 3; filter: drop-shadow(0 5px 7px var(--shadow-b)); }
-.map .room .nm { font-size: 33px; font-weight: 700; text-anchor: middle; fill: var(--ink); letter-spacing: -.02em; }
+.map .room .nm { font-family: var(--font-head); font-size: 33px; font-weight: 700; text-anchor: middle; fill: var(--ink); letter-spacing: var(--track-head); }
 .map .room .st { font-size: 25px; font-weight: 600; text-anchor: middle; }
 .map .room .dt { font-size: 22px; text-anchor: middle; fill: var(--muted); font-variant-numeric: tabular-nums; }
 .map .room.pick { cursor: pointer; }
@@ -218,7 +224,7 @@ button.tt-cell:hover { background: var(--free-bg); }
   padding: 22px 18px 32px; display: flex; flex-direction: column; gap: 18px;
 }
 .sheet-head { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; }
-.sheet-head h2 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.02em; }
+.sheet-head h2 { font-family: var(--font-head); margin: 0; font-size: 22px; font-weight: 700; letter-spacing: var(--track-head); }
 .sheet-head p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
 .sheet h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
 .blist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
@@ -309,15 +315,28 @@ button.tt-cell:hover { background: var(--free-bg); }
   --shadow-a: rgba(58, 42, 34, .05);
   --shadow-b: rgba(58, 42, 34, .16);
 }
-/* 미리 보기에서만 쓰는 색감 고르기 줄 */
-.lookbar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; justify-content: center; padding: 8px 12px; background: var(--ink); color: var(--surface); font-size: 13px; }
-.lookbar span { font-weight: 600; margin-right: 4px; }
+:root[data-font="b"] {
+  --font-body: "Gowun Dodum", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+  --font-head: var(--font-body);
+  --track: 0em;
+  --track-head: -.01em;
+}
+:root[data-font="c"] {
+  --font-body: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+  --font-head: "Gowun Batang", "Nanum Myeongjo", serif;
+  --track: -.01em;
+  --track-head: -.01em;
+}
+/* 미리 보기에서만 쓰는 색감·글꼴 고르기 줄 */
+.lookbar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 4px 22px; align-items: center; justify-content: center; padding: 8px 12px; background: var(--ink); color: var(--surface); font-size: 13px; }
+.lookbar div { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; justify-content: center; }
+.lookbar span { font-weight: 600; margin-right: 4px; opacity: .8; }
 .lookbar button { border: 1px solid transparent; background: transparent; color: inherit; opacity: .75; padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 500; }
 .lookbar button[aria-pressed="true"] { background: var(--surface); color: var(--ink); opacity: 1; font-weight: 600; }
 </style>
 </head>
 <body>
-<div class="lookbar" id="lookbar"><span>색감 고르기</span><button type="button" data-look="1" aria-pressed="true">1 아이보리·네이비</button><button type="button" data-look="2" aria-pressed="false">2 화이트·하늘</button><button type="button" data-look="3" aria-pressed="false">3 베이지·모카</button></div>
+<div class="lookbar" id="lookbar"><div><span>색감</span><button type="button" data-look="1" aria-pressed="false">1 아이보리·네이비</button><button type="button" data-look="2" aria-pressed="false">2 화이트·하늘</button><button type="button" data-look="3" aria-pressed="false">3 베이지·모카</button></div><div><span>글꼴</span><button type="button" data-font="a" aria-pressed="false">가 깔끔한 고딕</button><button type="button" data-font="b" aria-pressed="false">나 부드러운 고딕</button><button type="button" data-font="c" aria-pressed="false">다 명조 제목</button></div></div>
 <div class="wrap">
 
   <header class="top">
