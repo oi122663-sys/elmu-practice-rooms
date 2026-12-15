@@ -146,6 +146,14 @@ function upcomingList() {
   out.sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : x.b.s - y.b.s);
   return out;
 }
+/* 학생은 하루에 한 번만 신청한다: 보고 있는 날짜에 자기 신청이나 예약이 있으면 돌려준다 */
+function myOnDay() {
+  if (isAdmin() || !S.st.uid) return null;
+  for (const r of ROOMS) for (const b of roomItems(r.id)) if (isMine(b)) return { room: r, b };
+  return null;
+}
+const onceText = m => '하루에 한 번만 신청할 수 있어요. 이 날은 이미 ' + m.room.name + ' ' + hm(m.b.s) + ' – ' + hm(m.b.e)
+  + (m.b.p ? ' 신청' : ' 예약') + '이 있어요. 바꾸려면 먼저 취소해 주세요.';
 const hasList = () => !!S.store && !!S.st.uid && S.st.ready && (isAdmin() || !!profile());
 
 /* ---------- 배치도 그리기 ---------- */
@@ -302,8 +310,8 @@ function paint() {
   const offer = book || needsLogin() || needsProfile();
   $('#tt-hint').textContent = book
     ? (admin ? '빈 칸을 누르면 그 시간으로 예약을 넣어요. 예약된 칸을 누르면 그 방의 예약을 볼 수 있어요.'
-      : '빈 칸을 누르면 그 시간으로 예약을 신청해요. 신청은 관리자가 승인하면 확정돼요.')
-    : offer ? '색이 칠해진 칸은 예약된 시간이에요. 빈 칸을 눌러 예약하려면 로그인이 필요해요.'
+      : '빈 칸을 누르면 그 시간으로 예약을 신청해요. 하루에 한 번' + (S.cfg.max > 0 ? ', 최대 ' + lenLabel(S.cfg.max) + '까지' : '') + ' 신청할 수 있고 관리자가 승인하면 확정돼요.')
+    : offer ? '색이 칠해진 칸은 예약된 시간이에요. 빈 칸을 눌러 예약하려면 로그인이 필요해요. 학생은 하루에 한 번 신청할 수 있어요.'
     : '색이 칠해진 칸은 예약된 시간이에요.';
 
   // 방 상태
@@ -446,12 +454,14 @@ function paintRoomSheet(fresh, preferStart) {
 
   const form = $('#book-form'), ro = $('#sr-readonly'), gate = $('#sr-login');
   const wasHidden = form.hidden;
-  form.hidden = !book || isPast;
+  const once = book && !isPast ? myOnDay() : null;
+  form.hidden = !book || isPast || !!once;
   $('#sr-gate').hidden = !form.hidden;
   const login = !isPast && needsLogin(), nameFirst = !isPast && needsProfile();
   gate.hidden = !(login || nameFirst);
   gate.textContent = nameFirst ? '이름 등록' : '로그인 · 회원가입';
   ro.textContent = isPast ? '지난 날짜는 볼 수만 있어요.'
+    : once ? onceText(once)
     : login ? '예약하려면 로그인이 필요해요. 처음이면 회원가입부터 해 주세요.'
     : nameFirst ? '이름을 등록하면 예약할 수 있어요.'
     : (!S.cfg.studentBooking && !isAdmin()) ? '예약은 학원에 요청해 주세요. 이 화면에서는 예약된 시간만 볼 수 있어요.'
@@ -511,6 +521,7 @@ function errText(e) {
   const code = e && e.code;
   if (code === 'taken') return '방금 이 시간에 다른 예약이 먼저 들어왔어요. 시간을 다시 골라 주세요.';
   if (code === 'denied') return '이 예약은 지금 계정으로 바꿀 수 없어요.';
+  if (code === 'daily') return '하루에 한 번만 신청할 수 있어요. 이 날은 이미 신청이나 예약이 있어요.';
   if (code === 'gone') return '그 사이 신청이 취소됐거나 바뀌었어요. 목록을 다시 확인해 주세요.';
   if (code === 'offline') return '연결이 끊겨 있어요. 다시 연결되면 눌러 주세요.';
   if (code === 'slow') return '연결이 느려서 저장됐는지 확인하지 못했어요. 잠시 뒤 시간표에 나타나는지 봐 주세요.';
@@ -530,6 +541,8 @@ async function onSubmit(ev) {
   if (start < c.open || end > c.close || (c.max > 0 && len > c.max)) { setMsg('#f-msg', '운영 시간 안에서 골라 주세요.', 'err'); return; }
   if (date < now.date || (date === now.date && end <= now.min)) { setMsg('#f-msg', '이미 지난 시간이에요.', 'err'); return; }
   if (overlaps(roomItems(roomId), start, end)) { setMsg('#f-msg', '이 시간에는 이미 예약이 있어요. 시간을 다시 골라 주세요.', 'err'); return; }
+  const once = myOnDay();
+  if (once) { setMsg('#f-msg', onceText(once), 'err'); return; }
   S.pending = true;
   $('#f-submit').disabled = true;
   setMsg('#sr-msg', '');
@@ -544,7 +557,9 @@ async function onSubmit(ev) {
   S.pending = false;
   paint();
   if (S.sheetRoom === roomId) paintRoomSheet(true);
-  if (failed) setMsg('#f-msg', errText(failed), 'err'); else setMsg('#f-msg', done, 'ok');
+  /* 학생은 신청하고 나면 그 날 신청 칸이 닫히므로, 알림은 목록 아래에 적는다 */
+  const at = $('#book-form').hidden ? '#sr-msg' : '#f-msg';
+  if (failed) setMsg(at, errText(failed), 'err'); else setMsg(at, done, 'ok');
 }
 /* msgSel: 결과를 적을 자리. 방 패널이면 #sr-msg, 목록 패널이면 #rq-msg */
 async function onCancel(btn, date, roomId, booking, msgSel) {

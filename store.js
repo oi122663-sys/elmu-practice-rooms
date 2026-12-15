@@ -90,6 +90,15 @@
   function overlaps(list, a, b) {
     return (list || []).some(function (x) { return x.s < b && a < x.e; });
   }
+  /* 그 날짜에 이 사람이 넣은 신청이나 예약 하나를 찾는다. 학생은 하루에 한 번만 신청한다. */
+  function ownOnDay(dayTree, uid) {
+    if (!uid) return null;
+    var g = groupDay(dayTree), found = null;
+    ROOM_IDS.forEach(function (room) {
+      (g[room] || []).forEach(function (b) { if (!found && b.u === uid) found = { room: room, s: b.s, e: b.e, p: b.p }; });
+    });
+    return found;
+  }
   /* slots 를 날짜째로 받은 덩어리를 { 날짜: { 방: [예약] } } 로 묶는다 */
   function groupDays(tree) {
     var out = {};
@@ -190,7 +199,14 @@
           upd['slots/' + date + '/' + room + '/' + k] = rec;
         });
         upd['names/' + date + '/' + room + '/' + keys[0]] = { u: st.uid, name: name, note: note || '' };
-        return withTimeout(fb.update(fb.ref(db), upd), 12000).then(function () { return id; }, function (e2) {
+        /* 학생은 하루에 한 번만: 넣기 전에 그 날짜를 한 번 읽어 자기 신청이 있는지 본다 */
+        var first = pend
+          ? withTimeout(fb.get(fb.ref(db, 'slots/' + date)), 12000).then(function (snap) {
+              if (ownOnDay(snap.val(), st.uid)) throw err('daily');
+            }, function (e0) { throw (e0 && e0.code === 'slow') ? e0 : err('failed'); })
+          : Promise.resolve();
+        return first.then(function () { return withTimeout(fb.update(fb.ref(db), upd), 12000); }).then(function () { return id; }, function (e2) {
+          if (e2 && e2.code === 'daily') throw e2;
           if (!denied(e2)) throw (e2 && e2.code === 'slow') ? e2 : err('failed');
           /* 막힌 까닭을 가린다: 그 사이 누가 먼저 잡았는지, 아니면 권한이 없는지 */
           return fb.get(fb.ref(db, 'slots/' + date + '/' + room)).then(function (snap) {
@@ -342,7 +358,9 @@
           var tree = {}; tree[room] = (days[date] || {})[room];
           if (overlaps(groupDay(tree)[room], s, e)) throw err('taken');
           if (!st.isAdmin && settings && settings.studentBooking === false) throw err('denied');
-          var id = put(date, room, s, e, st.uid, name, note, !st.isAdmin); fire(); return id;
+          if (!st.isAdmin && ownOnDay(days[date], st.uid)) throw err('daily');
+          /* 미리 보기에서 관리자가 넣은 예약은 학생 본인의 것이 아니다 */
+          var id = put(date, room, s, e, st.isAdmin ? 'demo-admin' : st.uid, name, note, !st.isAdmin); fire(); return id;
         });
       },
       cancel: function (date, room, booking) {
@@ -377,7 +395,7 @@
 
   var api = {
     STEP: STEP, ROOM_IDS: ROOM_IDS, hhmm: hhmm, toMin: toMin, slotKeys: slotKeys,
-    groupDay: groupDay, groupDays: groupDays, overlaps: overlaps, normId: normId, validId: validId, userList: userList,
+    groupDay: groupDay, groupDays: groupDays, overlaps: overlaps, ownOnDay: ownOnDay, normId: normId, validId: validId, userList: userList,
     makeFirebaseStore: makeFirebaseStore, makeDemoStore: makeDemoStore
   };
   root.ElmuStore = api;
