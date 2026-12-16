@@ -531,7 +531,7 @@ function paint() {
       const lb = labelFor(r.id, b);
       const done = isPast || (isToday && b.e <= now.min);
       const bw = Math.max((z - a) / c.slot * cellW - (tight ? 2 : 3), tight ? 5 : 8);
-      const bar = h('button', { class: 'tt-bar' + (bw < 36 ? ' slim' : '') + (b.L ? ' lesson' : '') + (done ? ' done' : (isMine(b) ? ' mine' : '') + (b.p ? ' pend' : '')), type: 'button', tabindex: -1, 'data-room': r.id, title: hm(b.s) + '–' + hm(b.e) + ' ' + lb.text, 'aria-label': r.name + ' ' + hm(b.s) + '–' + hm(b.e) + ' ' + lb.text, text: lb.text });
+      const bar = h('button', { class: 'tt-bar' + (bw < (tight ? 46 : 36) ? ' slim' : '') + (b.L ? ' lesson' : '') + (done ? ' done' : (isMine(b) ? ' mine' : '') + (b.p ? ' pend' : '')), type: 'button', tabindex: -1, 'data-room': r.id, title: hm(b.s) + '–' + hm(b.e) + ' ' + lb.text, 'aria-label': r.name + ' ' + hm(b.s) + '–' + hm(b.e) + ' ' + lb.text, text: lb.text });
       bar.style.left = ((a - c.open) / c.slot * cellW + (tight ? 1 : 2)) + 'px';
       bar.style.width = bw + 'px';
       track.append(bar);
