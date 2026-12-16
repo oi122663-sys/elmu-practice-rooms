@@ -6,29 +6,30 @@
 
 const Store = window.ElmuStore;
 const FIREBASE_VERSION = '13.4.0';
-const APP_VER = '14';
+const APP_VER = '15';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 고정 자료: 배치도에서 옮긴 방 (단위 cm) ---------- */
 const R = (id, name, kind, x, y, w, h) => ({ id, name, kind, x, y, w, h });
 const ROOMS = [
-  R('g01', '그랜드 01', 'grand', 206.5, 10, 280, 230),
-  R('g02', '그랜드 02', 'grand', 503, 10, 280, 230),
-  R('g03', '그랜드 03', 'grand', 799.5, 10, 300, 230),
-  R('g04', '그랜드 04', 'grand', 1116, 10, 301.5, 230),
-  R('g05', '그랜드 05', 'grand', 1135.4, 383, 282, 324),
-  R('g06', '그랜드 06', 'grand', 1135.4, 727, 282, 323),
-  R('p01', '연습 01', 'upright', 10, 950, 266.5, 180),
-  R('p02', '연습 02', 'upright', 10, 753.5, 266.5, 180),
-  R('p03', '연습 03', 'upright', 10, 557, 266.5, 180),
-  R('p04', '연습 04', 'upright', 10, 360.5, 266.5, 180),
-  R('p05', '연습 05', 'upright', 10, 10, 180, 334),
-  R('p06', '연습 06', 'upright', 433, 660.5, 221.8, 259.5),
-  R('p07', '연습 07', 'upright', 674.8, 660.5, 211.8, 259.5),
-  R('p08', '연습 08', 'upright', 906.6, 660.5, 208.8, 259.5),
-  R('p09', '연습 09', 'upright', 433, 383, 221.8, 257.5),
-  R('p10', '연습 10', 'upright', 674.8, 383, 211.8, 257.5),
-  R('p11', '연습 11', 'upright', 906.6, 383, 208.8, 257.5)
+  /* 이름은 학원에서 정한 호실 번호. 앞의 id는 저장에 쓰는 이름이라 바꾸지 않는다. */
+  R('g06', '501호', 'grand', 1135.4, 727, 282, 323),
+  R('p08', '502호', 'upright', 906.6, 660.5, 208.8, 259.5),
+  R('p07', '503호', 'upright', 674.8, 660.5, 211.8, 259.5),
+  R('p06', '504호', 'upright', 433, 660.5, 221.8, 259.5),
+  R('p01', '505호', 'upright', 10, 950, 266.5, 180),
+  R('p02', '506호', 'upright', 10, 753.5, 266.5, 180),
+  R('p03', '507호', 'upright', 10, 557, 266.5, 180),
+  R('p04', '508호', 'upright', 10, 360.5, 266.5, 180),
+  R('p05', '509호', 'upright', 10, 10, 180, 334),
+  R('g01', '510호', 'grand', 206.5, 10, 280, 230),
+  R('g02', '511호', 'grand', 503, 10, 280, 230),
+  R('g03', '512호', 'grand', 799.5, 10, 300, 230),
+  R('g04', '513호', 'grand', 1116, 10, 301.5, 230),
+  R('g05', '514호', 'grand', 1135.4, 383, 282, 324),
+  R('p11', '515호', 'upright', 906.6, 383, 208.8, 257.5),
+  R('p10', '516호', 'upright', 674.8, 383, 211.8, 257.5),
+  R('p09', '517호', 'upright', 433, 383, 221.8, 257.5)
 ];
 const ROOM_BY_ID = Object.fromEntries(ROOMS.map(r => [r.id, r]));
 const KIND = { grand: '그랜드 피아노', upright: '업라이트 피아노' };
@@ -406,7 +407,7 @@ function paint() {
     if (b != null) v.append(h('i', { text: ' / ' + b }));
     return h('div', { class: 'stat' }, h('span', { text: label }), v);
   };
-  if (isToday) sum.append(stat('지금 빈 그랜드', free.grand, total.grand), stat('지금 빈 연습실', free.upright, total.upright), stat('오늘 예약', count + '건'));
+  if (isToday) sum.append(stat('지금 빈 그랜드', free.grand, total.grand), stat('지금 빈 업라이트', free.upright, total.upright), stat('오늘 예약', count + '건'));
   else sum.append(stat(isPast ? '지난 예약' : '이 날 예약', count + '건'));
 
   // 시간표
