@@ -1,7 +1,8 @@
 /**
  * 엘뮤 알림 보내기
- * 연습실 예약 앱(엘뮤 뮤직)이 남긴 "알릴 일"을 1분마다 확인해서,
+ * 연습실 예약 앱(엘뮤 뮤직)이 남긴 "알릴 일"을 확인해서,
  * 앱을 닫아 둔 휴대폰에도 알림을 보내는 프로그램입니다.
+ * 신청이나 승인이 생기면 앱이 바로 부르고, 놓친 것이 없게 1분마다도 확인합니다.
  *
  * - 이 프로그램은 학원 구글 계정 안에서만 돌아가며, 비용이 들지 않습니다.
  * - 하는 일: 예약 데이터베이스(Firebase)를 읽고, 알림(Firebase Cloud Messaging)을 보냅니다.
@@ -11,14 +12,17 @@
 var PROJECT = 'elmu-practice-rooms';
 var DB = 'https://elmu-practice-rooms-default-rtdb.asia-southeast1.firebasedatabase.app';
 var FCM = 'https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send';
+var SITE = 'https://oi122663-sys.github.io/elmu-practice-rooms/';
 var MAX_AGE_MS = 20 * 60000;   // 이보다 오래된 알릴 일은 보내지 않고 지운다
 var BEAT_EVERY_S = 9 * 60;     // 살아 있다는 표시를 남기는 간격
 var PER_SENDER = 6;            // 한 번 확인할 때 한 사람이 보낼 수 있는 알림 수
+var WAKES_PER_MIN = 10;        // 앱이 부르는 바로 확인은 1분에 이만큼까지만 받는다
+var WAKES_PER_6H = 1500;       // 6시간에 이만큼까지만 받는다 (하루 무료 사용량을 넘지 않게)
 
 var ROOM_NAMES = {
-  g01: '그랜드 01', g02: '그랜드 02', g03: '그랜드 03', g04: '그랜드 04', g05: '그랜드 05', g06: '그랜드 06',
-  p01: '연습 01', p02: '연습 02', p03: '연습 03', p04: '연습 04', p05: '연습 05', p06: '연습 06',
-  p07: '연습 07', p08: '연습 08', p09: '연습 09', p10: '연습 10', p11: '연습 11'
+  g06: '501호', p08: '502호', p07: '503호', p06: '504호', p01: '505호', p02: '506호',
+  p03: '507호', p04: '508호', p05: '509호', g01: '510호', g02: '511호', g03: '512호',
+  g04: '513호', g05: '514호', p11: '515호', p10: '516호', p09: '517호'
 };
 var RE_UID = /^[A-Za-z0-9]{6,128}$/;
 var RE_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -65,21 +69,82 @@ function tick() {
   // 한밤(오전 1시~6시)에는 5분에 한 번만 확인해서 하루 사용량을 아낀다.
   var hour = Number(Utilities.formatDate(now, 'Asia/Seoul', 'H'));
   if (hour >= 1 && hour < 6 && now.getMinutes() % 5 !== 0) return;
+  run_(1000);
+}
 
-  var cache = CacheService.getScriptCache();
-  var r = db_('get', '/events.json?orderBy=%22%24key%22&limitToFirst=30');
-  if (r.code !== 200) { console.warn('events ' + r.code + ' ' + r.text.slice(0, 200)); return; }
-  if (!cache.get('beat')) {
-    if (db_('put', '/status/beat.json', { '.sv': 'timestamp' }).code === 200) cache.put('beat', '1', BEAT_EVERY_S);
-  }
-  var events = r.json;
-  if (!events || typeof events !== 'object') return;
-  var ids = Object.keys(events);
-  if (!ids.length) return;
+/* ───────── 앱이 부르면 바로 도는 부분 ───────── */
+// 신청이나 승인이 생기면 앱이 이 문을 두드린다. 그러면 1분을 기다리지 않고 바로 줄을 확인한다.
+// 보내온 내용은 읽지 않는다: 알릴 일은 언제나 데이터베이스의 줄에서만 읽는다.
+// 그래서 누가 이 문을 두드려도 줄에 없는 알림은 나가지 않는다.
+function doPost(e) {
+  wake_();
+  return ContentService.createTextOutput('ok');
+}
+/* 주소를 그냥 열어 보면 아무 일도 하지 않는다. */
+function doGet(e) {
+  return ContentService.createTextOutput('ok');
+}
+function wake_() {
+  // 너무 자주 두드리면 쉰다. 쉬는 동안의 알림은 1분마다 도는 쪽이 보낸다.
+  var cache = CacheService.getScriptCache(), t = Date.now();
+  var kMin = 'wm' + Math.floor(t / 60000), kPart = 'wp' + Math.floor(t / (6 * 3600000));
+  var nMin = Number(cache.get(kMin)) || 0, nPart = Number(cache.get(kPart)) || 0;
+  if (nMin >= WAKES_PER_MIN || nPart >= WAKES_PER_6H) return false;
+  cache.put(kMin, String(nMin + 1), 120);
+  cache.put(kPart, String(nPart + 1), 21600);
+  return run_(8000);
+}
 
+/* 줄을 한 번 확인한다. 한 번에 하나씩만 돌게 자물쇠를 먼저 잡고, 그다음에 줄을 읽는다. */
+function run_(waitMs) {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(1000)) return;
-  try { handle_(events, ids, now.getTime()); } finally { lock.releaseLock(); }
+  if (!lock.tryLock(waitMs)) return false;
+  try {
+    var cache = CacheService.getScriptCache();
+    var r = db_('get', '/events.json?orderBy=%22%24key%22&limitToFirst=30');
+    if (r.code !== 200) { console.warn('events ' + r.code + ' ' + r.text.slice(0, 200)); return false; }
+    if (!cache.get('beat')) {
+      if (db_('put', '/status/beat.json', { '.sv': 'timestamp' }).code === 200) cache.put('beat', '1', BEAT_EVERY_S);
+    }
+    var events = r.json;
+    if (!events || typeof events !== 'object') return true;
+    var ids = Object.keys(events);
+    if (ids.length) handle_(events, ids, Date.now());
+    return true;
+  } finally { lock.releaseLock(); }
+}
+
+// 점검: 앱이 두드리는 문이 바로 줄을 비우는지 확인한다. 실제 휴대폰으로는 아무것도 보내지 않는다.
+// 받을 기기가 없는 가짜 시험 알림 하나를 줄에 세우고, 문을 두드린 뒤, 줄에서 사라졌는지 본다.
+function wakeCheck() {
+  // 앱이 실제로 쓰는 주소를 사이트의 설정 파일에서 읽는다. 구글 Apps Script 웹 앱 주소 모양일 때만 쓴다.
+  var conf = UrlFetchApp.fetch(SITE + 'config.js?t=' + Date.now(), { muteHttpExceptions: true });
+  var m = /ELMU_WAKE_URL\s*=\s*"(https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,200}\/exec)"/.exec(conf.getContentText());
+  if (conf.getResponseCode() !== 200 || !m) { console.log('멈춤: 사이트 설정에 바로 확인 주소가 없음 (' + conf.getResponseCode() + '). 아무것도 쓰지 않음'); return false; }
+  var url = m[1];
+  var id = 'wakecheck' + Date.now(), who = 'WAKECHECK1';
+  var put = db_('put', '/events/' + id + '.json', { k: 'test', to: who, u: who, at: { '.sv': 'timestamp' } });
+  var t0 = Date.now();
+  var res = UrlFetchApp.fetch(url, { method: 'post', payload: '1', muteHttpExceptions: true, followRedirects: true });
+  var ms = Date.now() - t0;
+  var left = db_('get', '/events/' + id + '.json').text;
+  if (left !== 'null') db_('delete', '/events/' + id + '.json');
+  console.log('줄에 세우기: ' + put.code + ', 문 두드리기: ' + res.getResponseCode() + ' (' + ms + '밀리초), 줄에서 ' + (left === 'null' ? '바로 사라짐' : '사라지지 않아 직접 지움'));
+  return put.code === 200 && left === 'null';
+}
+
+/* 점검: 여기 들어 있는 프로그램 글이 보관해 둔 것과 같은지, 빈칸을 뺀 글의 지문으로 확인한다. */
+function fingerprint() {
+  var g = globalThis, names = Object.getOwnPropertyNames(g).filter(function (k) {
+    return typeof g[k] === 'function' && /^[a-z][A-Za-z0-9]*_?$/.test(k) && !/\[native code\]/.test(Function.prototype.toString.call(g[k]));
+  }).sort();
+  var text = names.map(function (k) { return k + '=' + Function.prototype.toString.call(g[k]).replace(/\s+/g, ''); }).join('\n');
+  text += '\n' + JSON.stringify([PROJECT, DB, FCM, SITE, MAX_AGE_MS, BEAT_EVERY_S, PER_SENDER, WAKES_PER_MIN, WAKES_PER_6H, ROOM_NAMES, String(RE_UID), String(RE_DATE), String(RE_ROOM), String(RE_ID)]);
+  var raw = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8);
+  var hex = raw.map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+  console.log('함수 ' + names.length + '개: ' + names.join(' '));
+  console.log('지문 ' + hex);
+  return hex;
 }
 
 function handle_(events, ids, nowMs) {

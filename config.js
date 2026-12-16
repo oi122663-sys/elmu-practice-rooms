@@ -26,3 +26,9 @@ window.ELMU_FIREBASE_CONFIG = {
   messagingSenderId: "321461301522",
   appId: "1:321461301522:web:10cfb1737e5285907543cb"
 };
+
+/* 알림을 보내는 프로그램을 바로 부르는 주소 (구글 Apps Script 웹 앱 주소, .../exec 로 끝남).
+ * 신청이나 승인이 생기면 앱이 이 주소를 한 번 불러서, 닫아 둔 앱 알림이 1분을 기다리지 않고 곧 나가게 해요.
+ * 부를 때 아무 내용도 보내지 않아요. 프로그램은 불리면 자기 할 일 줄을 한 번 확인할 뿐이에요.
+ * 비워 두면 부르지 않고, 프로그램이 1분마다 스스로 확인해요. */
+window.ELMU_WAKE_URL = "https://script.google.com/macros/s/AKfycbxLW93w_ewqypZIDSs-XRa-zBKBQCpkGzX6b-JESCr-pS3KIgSMkPLn_ouL3x_VEE1N/exec";

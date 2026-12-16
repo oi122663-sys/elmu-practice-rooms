@@ -48,6 +48,7 @@
     return Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
   }
   function err(code) { var e = new Error(code); e.code = code; return e; }
+  var WAKE_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,200}\/exec$/;
 
   var ID_RE = /^[a-z0-9]{4,20}$/;
   function normId(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
@@ -204,7 +205,20 @@
         p.then(function (v) { clearTimeout(t); resolve(v); }, function (e) { clearTimeout(t); reject(e); });
       });
     }
-    /* 꺼 둔 앱에도 알림이 가게, 알릴 일을 줄(events)에 세워 둔다. 1분마다 도는 프로그램이 읽어 휴대폰으로 보내고 지운다.
+    /* 알림을 보내는 프로그램을 바로 부른다. 줄에 세운 일이 다음 1분을 기다리지 않고 곧 나가게 하려는 것이다.
+     * 부르는 주소는 config.js 의 ELMU_WAKE_URL 이고, 구글 Apps Script 웹 앱 주소 꼴일 때만 쓴다.
+     * 아무 내용도 보내지 않는다: 프로그램은 불리면 자기 줄을 한 번 확인할 뿐이다.
+     * 부르지 못해도 괜찮다. 프로그램이 1분마다 스스로도 확인한다. */
+    function wake() {
+      try {
+        var url = root.ELMU_WAKE_URL;
+        if (typeof url !== 'string' || !WAKE_RE.test(url) || typeof root.fetch !== 'function') return;
+        var p = root.fetch(url, { method: 'POST', mode: 'no-cors', keepalive: true, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', body: '1' });
+        if (p && p.catch) p.catch(function () {});
+      } catch (e) { /* 알림은 덤이다 */ }
+    }
+    /* 꺼 둔 앱에도 알림이 가게, 알릴 일을 줄(events)에 세워 둔다. 알림 프로그램이 읽어 휴대폰으로 보내고 지운다.
+     * 줄에 세운 뒤 프로그램을 바로 부르고, 프로그램은 1분마다 스스로도 확인한다.
      * 줄에 세우지 못해도 하던 일은 그대로 끝낸다: 알림은 덤이다. */
     function ping(ev, uid) {
       try {
@@ -213,7 +227,7 @@
         var rec = { u: who, at: fb.serverTimestamp() };
         Object.keys(ev).forEach(function (k) { if (ev[k] !== undefined && ev[k] !== null && ev[k] !== false) rec[k] = ev[k]; });
         var p = fb.set(fb.ref(db, 'events/' + newId()), rec);
-        if (p && p.catch) p.catch(function () {});
+        if (p && p.then) p.then(wake, function () {});
       } catch (e) { /* 알림 줄이 막혀 있어도 그냥 넘어간다 */ }
     }
     function denied(e) {
@@ -430,7 +444,7 @@
       pushTest: function () {
         if (!st.uid) return Promise.reject(err('noauth'));
         if (!st.live) return Promise.reject(err('offline'));
-        return withTimeout(fb.set(fb.ref(db, 'events/' + newId()), { k: 'test', to: st.uid, u: st.uid, at: fb.serverTimestamp() }), 12000).catch(function (e2) {
+        return withTimeout(fb.set(fb.ref(db, 'events/' + newId()), { k: 'test', to: st.uid, u: st.uid, at: fb.serverTimestamp() }), 12000).then(wake).catch(function (e2) {
           if (denied(e2)) throw err('denied');
           throw (e2 && e2.code === 'slow') ? e2 : err('failed');
         });

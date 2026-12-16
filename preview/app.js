@@ -6,7 +6,7 @@
 
 const Store = window.ElmuStore;
 const FIREBASE_VERSION = '13.4.0';
-const APP_VER = '19';
+const APP_VER = '20';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 고정 자료: 배치도에서 옮긴 방 (단위 cm) ---------- */
@@ -1413,7 +1413,7 @@ const soundOn = () => LS.get('elmu-sound') !== 'off';
 const N = { key: '', base: null, names: {}, mute: {}, wait: {}, timer: null, log: [], mem: {}, sw: false, prompt: null, barHide: {},
   push: '', pushFor: '', beat: 0, labels: false };
 /* ---------- 꺼 둔 앱 알림 ----------
- * 이 기기의 알림 주소를 내 계정 아래에 적어 두면, 1분마다 도는 프로그램이 새 소식을 휴대폰으로 보내 준다.
+ * 이 기기의 알림 주소를 내 계정 아래에 적어 두면, 알림을 보내는 프로그램이 새 소식을 휴대폰으로 보내 준다. 앱이 그 프로그램을 바로 부르고, 프로그램은 1분마다 스스로도 확인한다.
  * 그 프로그램이 다녀간 흔적(beat)이 최근일 때만 "앱을 닫아 두어도 온다"고 말한다. */
 const VAPID_KEY = 'BLMZzlgAuwfEqJ25tPxk9Eve_Fzx3l86aF8vQw5QuqWSF_V_0fzYySWOFuNhbA70jLCPP3e7k2RtZJunuWW9HBY';
 const BEAT_FRESH = 45 * 60000;
@@ -1458,7 +1458,7 @@ async function farTest() {
   const s = S.store, btn = $('#nt-far');
   if (!s || !s.pushTest) return;
   btn.disabled = true;
-  try { await s.pushTest(); setMsg('#nt-far-msg', '시험 알림을 보냈어요. 지금 앱을 닫아 두면 1분 안에 알림이 와요.', 'ok'); }
+  try { await s.pushTest(); setMsg('#nt-far-msg', '시험 알림을 보냈어요. 앱을 닫아 두었다면 곧 알림이 와요. 늦어도 1분 안에는 와요.', 'ok'); }
   catch (e) { setMsg('#nt-far-msg', '시험 알림을 보내지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.', 'err'); }
   btn.disabled = false;
 }
@@ -1724,7 +1724,7 @@ function paintApp() {
   $('#nt-on').hidden = perm !== 'default';
   $('#nt-far').hidden = !far;
   if (!far) setMsg('#nt-far-msg', '');
-  $('#nt-hint').textContent = far ? '앱이 켜져 있으면 바로, 닫혀 있으면 1분 안쪽으로 알림이 와요. 로그아웃하면 이 기기로는 알림이 오지 않아요.'
+  $('#nt-hint').textContent = far ? '앱이 켜져 있으면 바로, 닫혀 있어도 보통 몇 초 안에 알림이 와요. 로그아웃하면 이 기기로는 알림이 오지 않아요.'
     : live ? '로그인하고 기기 알림을 켜 두면 앱을 닫아 두어도 알림이 와요. 앱이 켜져 있는 동안에는 바로 알려 드려요.'
     : '알림은 앱이나 이 화면이 켜져 있는 동안 바로 와요. 꺼 두었다가 다시 열면 그동안 바뀐 것을 알려 드려요.';
   $('#nt-sound').checked = soundOn();
