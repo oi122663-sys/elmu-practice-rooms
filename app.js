@@ -6,7 +6,7 @@
 
 const Store = window.ElmuStore;
 const FIREBASE_VERSION = '13.4.0';
-const APP_VER = '13';
+const APP_VER = '14';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 고정 자료: 배치도에서 옮긴 방 (단위 cm) ---------- */
@@ -32,14 +32,6 @@ const ROOMS = [
 ];
 const ROOM_BY_ID = Object.fromEntries(ROOMS.map(r => [r.id, r]));
 const KIND = { grand: '그랜드 피아노', upright: '업라이트 피아노' };
-const F1 = [
-  ['레슨 01', 550, 853, 221, 267], ['레슨 02', 792, 853, 221, 267],
-  ['레슨 03', 743, 468, 269, 210], ['레슨 04', 743, 237, 269, 210],
-  ['레슨 05', 743, 13, 269, 214], ['레슨 06', 1170, 741, 273, 231],
-  ['레슨 07', 1170, 510, 273, 210], ['레슨 08', 1170, 244, 273, 246],
-  ['레슨 09', 1170, 13, 273, 204], ['연주홀 01', 67, 391, 662, 298],
-  ['라운지', 67, 727, 462, 393]
-];
 /* 기본값. 관리자가 "운영 설정"에서 바꾸면 그 값이 쓰인다. */
 const DEF = { open: 540, close: 1320, slot: 30, max: 120, studentBooking: true, showNames: false };
 
@@ -256,25 +248,6 @@ function buildMaps() {
     g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRoom(r.id); } });
     mapNodes[r.id] = { g, st, dt, pill };
     m5.append(g);
-  }
-  const m1 = $('#map-1');
-  mapDefs(m1, 1);
-  m1.append(
-    s('path', { class: 'shell', d: 'M729 0H1456V1130H55V378H729Z' }),
-    s('path', { class: 'floor-dots', d: 'M729 0H1456V1130H55V378H729Z', fill: 'url(#dots-1)' }),
-    s('text', { class: 'aux-t way', x: 1238, y: 1064 }, '로비'),
-    ...auxRect(1, -88, 391, 130, 739, false),
-    s('text', { class: 'aux-t', x: -23, y: 770 }, '발코니'),
-    ...auxRect(1, 1468, 143, 300, 987, false),
-    s('text', { class: 'aux-t', x: 1618, y: 640 }, '외부 가든 01')
-  );
-  for (const [name, x, y, w, hh] of F1) {
-    const lesson = name.startsWith('레슨');
-    const g = s('g', { class: 'room ref' });
-    g.append(s('rect', { class: 'base', x, y, width: w, height: hh, rx: 18 }),
-      s('text', { class: 'nm', x: x + w / 2, y: y + hh / 2 + (lesson ? -4 : 12) }, name));
-    if (lesson) g.append(s('text', { class: 'st', x: x + w / 2, y: y + hh / 2 + 32 }, '레슨실'));
-    m1.append(g);
   }
 }
 
@@ -1453,17 +1426,6 @@ function wire() {
   });
   $('#shade').addEventListener('click', e => { if (e.target === e.currentTarget || e.target.closest('[data-close]')) closeSheets(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#shade').hidden) closeSheets(); });
-  const tabs = { 5: $('#tab-5'), 1: $('#tab-1') };
-  const showFloor = f => {
-    for (const k in tabs) tabs[k].setAttribute('aria-selected', String(k === f));
-    // svg에는 hidden 속성 값이 따로 없어서 속성으로 직접 켜고 끈다
-    for (const k of ['5', '1']) { const m = $('#map-' + k); if (f === k) m.removeAttribute('hidden'); else m.setAttribute('hidden', ''); }
-    $('#legend').hidden = f !== '5';
-    if (f === '1') $('#map-hint').textContent = '1층은 선생님이 쓰는 레슨실이라 지금은 예약을 받지 않고 위치만 보여 드려요.';
-    else paint();
-  };
-  tabs[5].addEventListener('click', () => showFloor('5'));
-  tabs[1].addEventListener('click', () => showFloor('1'));
   wireApp();
 }
 async function loadFirebase(config) {

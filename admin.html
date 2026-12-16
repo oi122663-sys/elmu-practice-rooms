@@ -337,10 +337,6 @@ button.tt-cell:hover { background: var(--free-bg); }
   @keyframes drop { from { transform: translateY(-10px); opacity: 0; } to { transform: none; opacity: 1; } }
 }
 
-/* 1층 배치도는 가로가 넓어 글씨가 작게 보이므로 키운다 */
-#map-1 .room .nm { font-size: 40px; }
-#map-1 .room.ref .st { font-size: 27px; }
-#map-1 .aux-t { font-size: 28px; }
 
 /* 휴대폰: 손가락으로 누르기 좋게, 화면 가장자리(노치, 홈 막대)를 피해서 */
 body { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); overscroll-behavior-y: none; }
@@ -418,11 +414,7 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
 
   <section class="panel">
     <div class="panel-head">
-      <h2>배치도</h2>
-      <div class="seg" role="tablist" aria-label="층 고르기">
-        <button type="button" role="tab" id="tab-5" aria-selected="true" aria-controls="map-5">5층 연습실</button>
-        <button type="button" role="tab" id="tab-1" aria-selected="false" aria-controls="map-1">1층 레슨실</button>
-      </div>
+      <h2>5층 연습실 배치도</h2>
     </div>
     <div class="legend" id="legend">
       <span><i class="sw free"></i><span id="lg-free">지금 비어 있음</span></span>
@@ -432,7 +424,6 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
     </div>
     <div class="map-scroll">
       <svg class="map" id="map-5" viewBox="-12 -12 1452 1330" role="group" aria-label="5층 배치도"></svg>
-      <svg class="map" id="map-1" viewBox="-100 -12 1880 1160" role="group" aria-label="1층 배치도" hidden></svg>
     </div>
     <p class="hint" id="map-hint"></p>
   </section>
@@ -598,8 +589,8 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
 </div>
 
 <script src="config.js"></script>
-<script src="store.js?v=13"></script>
-<script src="admin-page.js?v=13"></script>
-<script src="app.js?v=13"></script>
+<script src="store.js?v=14"></script>
+<script src="admin-page.js?v=14"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>
