@@ -153,7 +153,7 @@ a.btn { display: inline-block; color: inherit; text-decoration: none; }
 .sw { width: 14px; height: 14px; border-radius: 5px; border: 1.5px solid; flex: none; }
 .sw.free { background: var(--free-bg); border-color: var(--free); }
 .sw.busy { background: var(--busy-bg); border-color: var(--busy); }
-.sw.later { background: var(--later-bg); border-color: var(--later); }
+.sw.some { background: var(--surface); border-color: var(--muted); }
 .sw.mine { background: var(--accent-bg); border-color: var(--accent); }
 .sw.pend { background: var(--later-bg); border-color: var(--later); border-style: dashed; }
 .sw.lesson { background: repeating-linear-gradient(135deg, var(--floor) 0 4px, var(--surface) 4px 8px); border-color: var(--muted); }
@@ -196,10 +196,10 @@ a.btn { display: inline-block; color: inherit; text-decoration: none; }
 .map .room.busy .dot, .map .room.busy .st { fill: var(--busy); }
 .map .room.busy .ico { color: var(--busy); }
 .map .room.busy .pill { stroke: var(--busy); }
-.map .room.later .base { fill: var(--later-bg); stroke: var(--later); }
-.map .room.later .dot, .map .room.later .st { fill: var(--later); }
-.map .room.later .ico { color: var(--later); }
-.map .room.later .pill { stroke: var(--later); }
+.map .room.some .base { fill: var(--surface); stroke: var(--muted); }
+.map .room.some .dot, .map .room.some .st { fill: var(--muted); }
+.map .room.some .ico { color: var(--muted); }
+.map .room.some .pill { stroke: var(--line); }
 .map .room.ref .base { fill: var(--surface); stroke: var(--line); filter: drop-shadow(0 4px 6px var(--shadow-b)); }
 .map .room.ref .st { fill: var(--muted); font-size: 21px; font-weight: 600; text-anchor: middle; }
 @media (prefers-reduced-motion: reduce) { .map .room.pick { transition: none; } }
@@ -252,6 +252,18 @@ button.ls-cell.on:hover { background: var(--accent); opacity: .8; }
 .lp-result .blist li { justify-content: flex-start; }
 .lp-result .check { width: 100%; cursor: pointer; }
 .lp-debug { margin: 0; max-height: 240px; overflow: auto; font-size: 11px; white-space: pre-wrap; border: 1px dashed var(--line); border-radius: 10px; padding: 8px; }
+/* 좁은 화면: 하루가 옆으로 넘기지 않고 한눈에 들어오게 줄인 시간표 */
+.tt-bar.slim { padding: 0; font-size: 0; }
+.tt.tight .tt-label { padding: 3px 6px; }
+.tt.tight .tt-label b { font-size: 13px; }
+.tt.tight .tt-label small { font-size: 10px; }
+.tt.tight .tt-track { height: 38px; }
+.tt.tight .tt-row.head .tt-track { height: 24px; }
+.tt.tight .tt-hour { font-size: 11px; padding: 4px 0 0 2px; overflow: hidden; }
+.tt.tight .tt-cell.half { border-left-color: transparent; }
+.tt.tight .tt-bar { top: 4px; bottom: 4px; border-radius: 6px; padding: 0 3px; font-size: 11px; text-align: center; }
+.tt.tight .tt-bar.slim { padding: 0; font-size: 0; }
+.tt.tight .tt-now::before { display: none; }
 .tt-now { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); z-index: 2; pointer-events: none; }
 .tt-now::before { content: ""; position: absolute; top: -1px; left: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 
@@ -460,7 +472,7 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
     <div class="legend" id="legend">
       <span><i class="sw free"></i><span id="lg-free">지금 비어 있음</span></span>
       <span id="lg-busy-wrap"><i class="sw busy"></i><span>지금 사용 중</span></span>
-      <span><i class="sw later"></i><span id="lg-later">오늘 뒤에 예약 있음</span></span>
+      <span id="lg-some-wrap" hidden><i class="sw some"></i><span>예약 있음</span></span>
       <span>그랜드 피아노 방과 업라이트 피아노 방은 피아노 그림으로 구분</span>
     </div>
     <div class="map-scroll">
@@ -698,8 +710,8 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
 </div>
 
 <script src="config.js"></script>
-<script src="store.js?v=20"></script>
-<script src="admin-page.js?v=20"></script>
-<script src="app.js?v=20"></script>
+<script src="store.js?v=21"></script>
+<script src="admin-page.js?v=21"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>
