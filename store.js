@@ -3,7 +3,7 @@
  *
  * 데이터 모양 (Firebase Realtime Database)
  *   settings                      운영 시간과 스위치
- *   admins/{uid}: true            관리자 목록 (콘솔에서만 넣는다)
+ *   admins/{uid}: true            관리자 목록 (콘솔에서 넣거나, 이미 관리자인 사람이 관리자 아이디를 만들 때 넣는다)
  *   users/{uid}                   가입한 학생 { id, name, at }
  *   slots/{날짜}/{방}/{HHMM}      30분 한 칸 = 노드 하나 { b, u, s, e, p }
  *                                 p: true 는 학생이 신청하고 관리자 승인을 기다리는 칸.
@@ -18,6 +18,11 @@
  *   학생은 아이디와 비밀번호로 가입한다. Firebase 로그인은 이메일 꼴만 받으므로
  *   아이디 뒤에 "@프로젝트 주소"를 붙여서 넘긴다. 실제로 메일이 오가는 주소가 아니다.
  *   비밀번호는 Firebase 로그인이 맡고, 데이터베이스에는 넣지 않는다.
+ *
+ * 관리자 아이디
+ *   관리자도 같은 방식의 아이디로 로그인할 수 있다. 이미 관리자인 사람이 관리자 화면에서
+ *   아이디와 비밀번호를 직접 정하면, 그 계정을 만들고 admins 에 올린다 (createAdminId).
+ *   비밀번호는 여기서도 Firebase 로그인에만 넘기고, 파일이나 데이터베이스에는 남기지 않는다.
  */
 (function (root) {
   'use strict';
@@ -45,6 +50,9 @@
   var ID_RE = /^[a-z0-9]{4,20}$/;
   function normId(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
   function validId(v) { return ID_RE.test(v); }
+  /* 관리자용으로 남겨 둔 아이디. 학생은 이 아이디로 가입할 수 없다. */
+  var RESERVED_IDS = ['elmuelmu'];
+  function reservedId(v) { return RESERVED_IDS.indexOf(normId(v)) !== -1; }
   function studentDomain(config) { return String((config && config.authDomain) || 'students.invalid').toLowerCase(); }
   /* Firebase 로그인 오류를 화면에서 쓰는 짧은 이름으로 바꾼다 */
   function authCode(e, fallback) {
@@ -332,6 +340,7 @@
       signUp: function (id, password, name) {
         id = normId(id);
         if (!validId(id)) return Promise.reject(err('badid'));
+        if (reservedId(id)) return Promise.reject(err('idtaken'));
         st.joining = true; emit();
         function end() { st.joining = false; emit(); }
         return fb.createUserWithEmailAndPassword(auth, id + '@' + domain, password).then(function (cred) {
@@ -356,7 +365,40 @@
           throw (e2 && e2.code === 'slow') ? e2 : err('failed');
         });
       },
-      /* 학생은 아이디, 관리자는 이메일 주소로 로그인한다 */
+      /* 관리자 아이디 만들기: 지금 로그인한 관리자가 아이디와 비밀번호를 정한다.
+       * 지금 로그인을 그대로 두려고 계정은 따로 연 임시 연결에서 만들고, 만든 계정을 admins 에 올린다.
+       * admins 에 올리지 못하면 만든 계정을 다시 지워서 같은 아이디로 또 해 볼 수 있게 한다. */
+      createAdminId: function (id, password) {
+        id = normId(id);
+        if (!validId(id)) return Promise.reject(err('badid'));
+        if (!st.uid || !st.isAdmin) return Promise.reject(err('denied'));
+        if (!st.live) return Promise.reject(err('offline'));
+        var app2, auth2;
+        try {
+          app2 = fb.initializeApp(config, 'elmu-setup-' + newId());
+          auth2 = (fb.initializeAuth && fb.inMemoryPersistence) ? fb.initializeAuth(app2, { persistence: fb.inMemoryPersistence }) : fb.getAuth(app2);
+        } catch (e0) { return Promise.reject(err('failed')); }
+        function close() {
+          var p;
+          try { p = fb.signOut(auth2); } catch (e1) { p = null; }
+          return Promise.resolve(p).catch(function () {}).then(function () {
+            if (!fb.deleteApp) return null;
+            try { return Promise.resolve(fb.deleteApp(app2)).catch(function () {}); } catch (e2) { return null; }
+          });
+        }
+        return fb.createUserWithEmailAndPassword(auth2, id + '@' + domain, password).then(function (cred) {
+          return withTimeout(fb.set(fb.ref(db, 'admins/' + cred.user.uid), true), 12000).then(function () {
+            return close().then(function () { return id; });
+          }, function (e3) {
+            var undo;
+            try { undo = fb.deleteUser ? fb.deleteUser(cred.user) : null; } catch (e4) { undo = null; }
+            return Promise.resolve(undo).catch(function () {}).then(close).then(function () {
+              throw (e3 && e3.code === 'slow') ? e3 : err(denied(e3) ? 'norule' : 'failed');
+            });
+          });
+        }, function (e) { return close().then(function () { throw err(authCode(e, 'failed')); }); });
+      },
+      /* 학생은 아이디로, 관리자는 관리자 아이디나 이메일 주소로 로그인한다 */
       signIn: function (who, password) {
         var v = String(who == null ? '' : who).trim(), email;
         if (v.indexOf('@') !== -1) email = v;

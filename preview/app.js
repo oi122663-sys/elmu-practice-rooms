@@ -6,7 +6,7 @@
 
 const Store = window.ElmuStore;
 const FIREBASE_VERSION = '13.4.0';
-const APP_VER = '17';
+const APP_VER = '18';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 고정 자료: 배치도에서 옮긴 방 (단위 cm) ---------- */
@@ -120,6 +120,25 @@ const needsProfile = () => !ADMIN_PAGE && S.st.kind === 'firebase' && S.st.ready
 const waitingOk = () => S.st.kind === 'firebase' && S.st.ready && !isAdmin() && !!profile() && !approved();
 /* 이 주소와 맞지 않는 계정으로 들어와 있는 경우: 학생용 주소의 관리자, 관리자용 주소의 학생 */
 const wrongPage = () => S.st.kind === 'firebase' && S.st.ready && !!S.st.account && (ADMIN_PAGE ? (!S.st.isAdmin && !!S.st.student) : !!S.st.isAdmin);
+/* 첫 화면: 로그인하지 않았으면 배치도 대신 로그인 화면을 먼저 보여 준다 (학생용은 회원가입도 함께).
+ * 'load' 는 로그인했는지 아직 모르는 잠깐 동안, 'login' 은 로그인하지 않은 동안이다. 미리 보기에는 없다. */
+const REAL_SITE = !!(window.ELMU_FIREBASE_CONFIG && window.ELMU_FIREBASE_CONFIG.apiKey && window.ELMU_FIREBASE_CONFIG.databaseURL);
+function gateMode() {
+  if (!REAL_SITE || S.fail) return '';
+  if (!S.store || S.st.kind !== 'firebase') return 'load';
+  if (S.st.joining || S.vetting) return 'login';
+  if (S.st.account) return '';
+  return S.st.ready ? 'login' : 'load';
+}
+function rootFlag(name, on) {
+  const el = document.documentElement;
+  if (!el) return;
+  const set = new Set(String(el.className || '').split(/\s+/).filter(Boolean));
+  if (on) set.add(name); else set.delete(name);
+  el.className = [...set].join(' ');
+}
+/* 관리자 아이디 만들기: 관리자용 주소에서 관리자로 로그인했을 때만 */
+const canAid = () => ADMIN_PAGE && !isDemo() && isAdmin() && !!S.store && !!S.store.createAdminId;
 const seesNames = () => isAdmin() || (S.cfg.showNames && approved());
 const isMine = b => !!S.st.uid && b.u === S.st.uid;
 const canCancel = b => !b.L && !!S.store && !!S.st.uid && (isAdmin() || isMine(b));
@@ -350,6 +369,15 @@ function liveState() {
 }
 function paint() {
   const now = kstNow(), c = S.cfg;
+  // 첫 화면 (로그인)
+  const gate = gateMode(), wasGate = !!S.gate;
+  S.gate = gate === 'login';
+  rootFlag('boot', false); rootFlag('gate', gate === 'login'); rootFlag('gate-load', gate === 'load');
+  $('#splash').hidden = gate !== 'load';
+  if (S.gate && (!wasGate || $('#shade').hidden)) openGate();
+  else if (!gate && wasGate && !$('#sheet-login').hidden && S.acctMode !== 'profile') closeSheets();
+  /* 로그아웃한 뒤의 첫 화면은 다시 로그인 탭에서 시작한다 */
+  if (!S.gate && wasGate && S.acctMode === 'join') S.acctMode = 'login';
   const isToday = S.date === now.date, isPast = S.date < now.date;
   const book = canBook(), admin = isAdmin(), demo = S.st.kind === 'demo';
 
@@ -388,7 +416,7 @@ function paint() {
   $('#btn-logout').hidden = !signedIn;
 
   // 알림 한 줄
-  let note = '', code = '', link = null;
+  let note = '', code = '', link = null, aid = false;
   if (ls === 'fail') note = '데이터베이스에 연결하지 못했어요. 인터넷 연결을 확인한 뒤 페이지를 새로 고쳐 주세요.';
   else if (demo) note = '미리 보기예요. 여기서 넣은 예약은 저장되지 않고 화면을 닫으면 사라져요. "예시 학생" 예약은 보기용으로 넣어 둔 것이에요.';
   else if (ls === 'waiting') note = '예약 정보를 아직 불러오지 못했어요. 연결되면 바로 보여 드려요.';
@@ -397,11 +425,13 @@ function paint() {
   else if (waitingOk()) note = '가입 신청을 보냈어요. 관리자가 가입을 승인하면 예약을 신청할 수 있어요.';
   else if (wrongPage() && !ADMIN_PAGE) { note = '관리자 계정으로 로그인되어 있어요. 승인과 설정은 관리자용 주소에서 해요.'; link = { href: 'admin.html', text: '관리자 화면 열기' }; }
   else if (wrongPage()) { note = '학생 계정으로 로그인되어 있어요. 예약 신청은 학생용 주소에서 해 주세요.'; link = { href: './', text: '학생 화면 열기' }; }
+  else if (canAid() && !S.st.student && LS.get('elmu-aid') !== '1') { note = '이메일 대신 아이디로 로그인하려면 관리자 아이디를 만들어 주세요. 비밀번호는 직접 정해요.'; aid = true; }
   else if (signedIn && S.st.ready && !S.st.isAdmin && !S.st.student) {
     if (ADMIN_PAGE) { note = '이 계정은 아직 관리자로 등록되지 않았어요. Firebase 콘솔의 Realtime Database에서 admins 아래에 이 값을 이름으로, true를 값으로 추가해 주세요.'; code = S.st.uid || ''; }
     else note = '학생 계정이 아니에요. 로그아웃한 뒤 학생 아이디로 로그인해 주세요.';
   }
   $('#notice-act').hidden = !needsProfile();
+  $('#notice-aid').hidden = !aid;
   const nl = $('#notice-link');
   nl.hidden = !link;
   nl.textContent = link ? link.text : '';
@@ -505,20 +535,26 @@ function paint() {
   if (!$('#sheet-requests').hidden) { if (hasList()) paintRequests(); else closeSheets(); }
   if (!$('#sheet-app').hidden) paintApp();
   if (!$('#sheet-lessons').hidden) { if (admin) paintLessons(); else closeSheets(); }
+  if (!$('#sheet-aid').hidden && !canAid()) closeSheets();
   paintAppBar();
   notifyPoke();
 }
 
 /* ---------- 옆 패널 ---------- */
-const SHEETS = ['sheet-room', 'sheet-set', 'sheet-login', 'sheet-members', 'sheet-requests', 'sheet-app', 'sheet-lessons'];
+const SHEETS = ['sheet-room', 'sheet-set', 'sheet-login', 'sheet-members', 'sheet-requests', 'sheet-app', 'sheet-lessons', 'sheet-aid'];
 function showSheet(id) {
   $('#shade').hidden = false;
   for (const k of SHEETS) $('#' + k).hidden = k !== id;
   if (id !== 'sheet-login') clearPasswords();
 }
-function clearPasswords() { for (const k of ['#l-pw', '#j-pw', '#j-pw2']) $(k).value = ''; }
+function clearPasswords() { for (const k of ['#l-pw', '#j-pw', '#j-pw2', '#aid-pw', '#aid-pw2']) $(k).value = ''; }
 function closeSheets() {
   S.sheetRoom = null;
+  if (gateMode() === 'login') {
+    /* 첫 화면의 로그인 칸은 닫히지 않는다. 다른 패널을 닫으면 로그인 칸으로 돌아온다. */
+    if ($('#sheet-login').hidden) openGate();
+    return;
+  }
   $('#shade').hidden = true;
   for (const k of SHEETS) $('#' + k).hidden = true;
   clearPasswords();
@@ -781,6 +817,7 @@ function openSettings() {
   $('#s-student').checked = c.studentBooking;
   $('#s-names').checked = c.showNames;
   setMsg('#s-msg', '');
+  $('#s-aid').hidden = !canAid();
   S.sheetRoom = null;
   showSheet('sheet-set');
   so.focus();
@@ -1040,11 +1077,12 @@ function acctText(e) {
   if (code === 'slow') return '연결이 느려요. 잠시 뒤 다시 눌러 주세요.';
   return '';
 }
-function showAcct(mode) {
+function showAcct(mode, quiet) {
   if (ADMIN_PAGE) mode = 'login';
+  S.acctMode = mode;
   const titles = { login: ADMIN_PAGE ? '관리자 로그인' : '로그인', join: '회원가입', profile: '이름 등록' };
   const subs = {
-    login: ADMIN_PAGE ? '관리자 이메일과 비밀번호를 적어 주세요.' : '가입할 때 정한 아이디와 비밀번호를 적어 주세요.',
+    login: ADMIN_PAGE ? '관리자 아이디와 비밀번호를 적어 주세요.' : '가입할 때 정한 아이디와 비밀번호를 적어 주세요.',
     join: '가입하면 관리자가 승인한 뒤부터 예약을 신청할 수 있어요.',
     profile: '가입은 됐고, 이름만 등록하면 끝나요.'
   };
@@ -1057,7 +1095,16 @@ function showAcct(mode) {
   $('#join-form').hidden = mode !== 'join';
   $('#profile-form').hidden = mode !== 'profile';
   for (const k of ['#l-msg', '#j-msg', '#p-msg']) setMsg(k, '');
-  ({ login: $('#l-id'), join: $('#j-name'), profile: $('#p-name') })[mode].focus();
+  $('#l-hint').hidden = false;
+  $('#l-hint').textContent = ADMIN_PAGE ? '관리자 아이디를 아직 만들지 않았다면 관리자 이메일로 로그인한 뒤 「관리자 아이디 만들기」를 눌러 주세요.'
+    : '처음이면 위의 「회원가입」을 눌러 먼저 가입해 주세요.';
+  if (!quiet) ({ login: $('#l-id'), join: $('#j-name'), profile: $('#p-name') })[mode].focus();
+}
+/* 첫 화면으로 쓰는 로그인 칸. 화면을 열자마자 글자판이 올라오지 않게 칸을 미리 고르지는 않는다. */
+function openGate() {
+  S.sheetRoom = null; S.backTo = null;
+  showSheet('sheet-login');
+  showAcct(S.acctMode === 'join' ? 'join' : 'login', true);
 }
 function openLogin(mode) {
   const back = S.sheetRoom;
@@ -1072,21 +1119,44 @@ function acctDone() {
   closeSheets();
   if (back) openRoom(back, start);
 }
+function waitFor(cond, ms) {
+  return new Promise(resolve => {
+    const t0 = Date.now();
+    (function tick() { if (cond() || Date.now() - t0 > ms) resolve(); else setTimeout(tick, 40); })();
+  });
+}
 async function onLogin(ev) {
   ev.preventDefault();
   const who = $('#l-id').value.trim(), pw = $('#l-pw').value;
-  if (!who || !pw) { setMsg('#l-msg', (ADMIN_PAGE ? '이메일과' : '아이디와') + ' 비밀번호를 적어 주세요.', 'err'); return; }
-  /* 주소마다 받는 계정이 다르다: 관리자용은 이메일, 학생용은 아이디 */
+  if (!who || !pw) { setMsg('#l-msg', '아이디와 비밀번호를 적어 주세요.', 'err'); return; }
+  /* 관리자용 주소는 관리자 아이디나 관리자 이메일을, 학생용 주소는 학생 아이디만 받는다 */
   const mail = who.indexOf('@') !== -1;
-  if (ADMIN_PAGE && !mail) { setMsg('#l-msg', '관리자 이메일 주소를 적어 주세요. 학생은 학생용 주소에서 로그인해요.', 'err'); return; }
   if (!ADMIN_PAGE && mail) { setMsg('#l-msg', '학생 아이디를 적어 주세요. 관리자는 관리자용 주소에서 로그인해요.', 'err'); return; }
   $('#l-submit').disabled = true;
   setMsg('#l-msg', '로그인하는 중이에요.');
   try {
+    /* 관리자용 주소에 아이디로 들어오면, 관리자 아이디가 맞는지 보고 나서 화면을 연다 */
+    S.vetting = ADMIN_PAGE && !mail;
     await S.store.signIn(who, pw);
+    if (S.vetting) {
+      await waitFor(() => S.st.account && S.st.ready, 8000);
+      if (S.st.account && S.st.ready && !S.st.isAdmin && S.st.student) {
+        try { await S.store.signOut(); } catch (e2) { /* 아래에서 다시 본다 */ }
+        await waitFor(() => !S.st.account, 3000);
+        S.vetting = false;
+        $('#l-pw').value = '';
+        setMsg('#l-msg', '관리자 아이디가 아니에요. 학생은 학생용 주소에서 로그인해요.', 'err');
+        $('#l-submit').disabled = false;
+        paint();
+        return;
+      }
+      S.vetting = false;
+    }
     acctDone();
+    paint();
   } catch (e) {
-    setMsg('#l-msg', acctText(e) || '로그인하지 못했어요. ' + (ADMIN_PAGE ? '이메일과' : '아이디와') + ' 비밀번호를 다시 확인해 주세요.', 'err');
+    S.vetting = false;
+    setMsg('#l-msg', acctText(e) || '로그인하지 못했어요. 아이디와 비밀번호를 다시 확인해 주세요.', 'err');
   }
   $('#l-submit').disabled = false;
 }
@@ -1109,7 +1179,7 @@ async function onJoin(ev) {
       /* 계정은 만들어졌고 이름만 적히지 않았다 */
       clearPasswords();
       $('#p-name').value = name;
-      showAcct('profile');
+      if ($('#sheet-login').hidden) openLogin('profile'); else showAcct('profile');
       setMsg('#p-msg', '가입은 됐는데 이름을 저장하지 못했어요. 아래 단추를 한 번 더 눌러 주세요.', 'err');
     } else setMsg('#j-msg', acctText(e) || '가입하지 못했어요. 잠시 뒤 다시 눌러 주세요.', 'err');
   }
@@ -1129,6 +1199,43 @@ async function onProfile(ev) {
     setMsg('#p-msg', acctText(e) || '저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.', 'err');
   }
   $('#p-submit').disabled = false;
+}
+
+/* ---------- 관리자 아이디 만들기 (관리자) ----------
+ * 비밀번호는 관리자가 이 칸에 직접 적고, 로그인 서비스에만 넘어간다. */
+function openAid() {
+  if (!canAid()) return;
+  S.sheetRoom = null;
+  showSheet('sheet-aid');
+  setMsg('#aid-msg', '');
+  $('#aid-submit').disabled = false;
+  $('#aid-pw').focus();
+}
+async function onAid(ev) {
+  ev.preventDefault();
+  if (!canAid() || S.aidBusy) return;
+  const id = Store.normId($('#aid-id').value), pw = $('#aid-pw').value, pw2 = $('#aid-pw2').value;
+  if (!Store.validId(id)) { setMsg('#aid-msg', acctText({ code: 'badid' }), 'err'); $('#aid-id').focus(); return; }
+  if (pw.length < 6) { setMsg('#aid-msg', acctText({ code: 'weakpw' }), 'err'); $('#aid-pw').focus(); return; }
+  if (pw !== pw2) { setMsg('#aid-msg', '비밀번호 두 칸이 서로 달라요. 다시 적어 주세요.', 'err'); $('#aid-pw2').focus(); return; }
+  S.aidBusy = true;
+  $('#aid-submit').disabled = true;
+  setMsg('#aid-msg', '만드는 중이에요.');
+  try {
+    await S.store.createAdminId(id, pw);
+    LS.set('elmu-aid', '1');
+    $('#aid-pw').value = ''; $('#aid-pw2').value = '';
+    setMsg('#aid-msg', '관리자 아이디 ' + id + ' 만들기가 끝났어요. 다음부터는 이 아이디와 방금 정한 비밀번호로 로그인해요.', 'ok');
+  } catch (e) {
+    const code = e && e.code;
+    setMsg('#aid-msg', code === 'idtaken' ? '이미 있는 아이디예요. 전에 만든 관리자 아이디라면 그 아이디로 로그인해 주세요.'
+      : code === 'norule' ? '아직 관리자 아이디를 만들 수 없게 되어 있어요. 잠시 뒤 다시 눌러 주세요.'
+      : code === 'denied' ? '관리자로 로그인한 뒤에 만들 수 있어요.'
+      : acctText(e) || '만들지 못했어요. 잠시 뒤 다시 눌러 주세요.', 'err');
+  }
+  S.aidBusy = false;
+  $('#aid-submit').disabled = false;
+  paint();
 }
 
 /* ---------- 학생 목록 (관리자) ----------
@@ -1722,6 +1829,10 @@ function wire() {
   $('#book-form').addEventListener('submit', onSubmit);
   $('#set-form').addEventListener('submit', onSaveSettings);
   $('#login-form').addEventListener('submit', onLogin);
+  $('#aid-form').addEventListener('submit', onAid);
+  $('#notice-aid').addEventListener('click', openAid);
+  $('#s-aid').addEventListener('click', openAid);
+  $('#gate-app').addEventListener('click', openApp);
   $('#f-start').addEventListener('change', () => {
     fillLen(Number($('#f-len').value));
     $('#f-submit').disabled = S.pending || !$('#f-len').options.length;
@@ -1745,8 +1856,8 @@ function dressPage() {
   if (!ADMIN_PAGE) return;
   document.title = '엘뮤 뮤직 연습실 예약 · 관리자';
   $('#brand-tag').textContent = '관리자용';
-  $('#l-id-label').textContent = '관리자 이메일';
-  $('#l-id').setAttribute('inputmode', 'email');
+  $('#l-id-label').textContent = '관리자 아이디';
+  $('#gate-tag').textContent = '관리자용';
 }
 async function start() {
   buildMaps();

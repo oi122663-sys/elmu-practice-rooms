@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" class="boot">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -299,6 +299,30 @@ button.ls-cell.on:hover { background: var(--accent); opacity: .8; }
 .msg { margin: 0; font-size: 13px; min-height: 1.5em; }
 .msg.err { color: var(--busy); }
 .msg.ok { color: var(--free); }
+/* 첫 화면: 로그인 (학생용은 회원가입도). 로그인하기 전에는 배치도 대신 이 칸만 보인다. */
+html.boot .wrap, html.gate .wrap, html.gate-load .wrap { display: none; }
+.splash {
+  position: fixed; inset: 0; z-index: 5; background: var(--bg); color: var(--muted); font-size: 14px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+}
+html.boot .splash { display: flex !important; }
+.splash .logo, .gate-brand .logo { width: 150px; }
+.splash p { margin: 0; }
+.gate-brand, .gate-foot { display: none; }
+html.gate .shade { background: var(--bg); overflow-y: auto; }
+html.gate #sheet-login {
+  width: min(440px, calc(100% - 28px)); height: auto; margin: auto; overflow: visible;
+  border: 1px solid var(--line); border-radius: 24px; box-shadow: 0 22px 48px -26px var(--shadow-b);
+  padding: 30px 22px 22px; animation: none;
+}
+html.gate #sheet-login [data-close] { display: none; }
+html.gate .gate-brand { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+.gate-brand .logo { margin-bottom: 10px; }
+.gate-brand strong { font-family: var(--font-head); font-size: 24px; font-weight: 700; letter-spacing: var(--track-head); }
+.gate-brand small { color: var(--accent); font-size: 13px; font-weight: 600; }
+html.gate #sheet-login > .seg { align-self: stretch; }
+html.gate #sheet-login > .seg button { flex: 1; padding: 9px 16px; }
+html.gate .gate-foot { display: block; align-self: center; border-color: transparent; background: transparent; color: var(--muted); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
 /* 앱 · 알림 */
 .notice.appbar { background: var(--accent-bg); }
 .notice.appbar span { flex: 1 1 200px; }
@@ -415,7 +439,7 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
     </div>
   </header>
 
-  <p class="notice" id="notice" hidden><span id="notice-text"></span><code id="notice-code" hidden></code><button class="btn" id="notice-copy" type="button" hidden>복사</button><button class="btn" id="notice-act" type="button" hidden>이름 등록</button><a class="btn" id="notice-link" href="./" hidden></a></p>
+  <p class="notice" id="notice" hidden><span id="notice-text"></span><code id="notice-code" hidden></code><button class="btn" id="notice-copy" type="button" hidden>복사</button><button class="btn" id="notice-act" type="button" hidden>이름 등록</button><button class="btn primary" id="notice-aid" type="button" hidden>관리자 아이디 만들기</button><a class="btn" id="notice-link" href="./" hidden></a></p>
 
   <p class="notice appbar" id="appbar" hidden><span id="appbar-text"></span><button class="btn primary" id="appbar-act" type="button">설치 방법 보기</button><button class="btn" id="appbar-x" type="button">닫기</button></p>
 
@@ -460,6 +484,8 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
   </section>
 
 </div>
+
+<div class="splash" id="splash" hidden><span class="logo" role="img" aria-label="ELMU MUSIC ACADEMY"></span><p>불러오는 중이에요</p></div>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
@@ -518,9 +544,15 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
       <button class="btn primary" id="s-submit" type="submit">설정 저장</button>
       <p class="msg" id="s-msg" role="status"></p>
     </form>
+    <button class="btn" id="s-aid" type="button" hidden>관리자 아이디 만들기</button>
   </div>
 
   <div class="sheet" id="sheet-login" role="dialog" aria-modal="true" aria-labelledby="sl-title" hidden>
+    <div class="gate-brand" id="gate-brand">
+      <span class="logo" role="img" aria-label="ELMU MUSIC ACADEMY"></span>
+      <strong>연습실 예약</strong>
+      <small id="gate-tag">5층 연습실 실시간 예약</small>
+    </div>
     <div class="sheet-head">
       <div><h2 id="sl-title">로그인</h2><p id="sl-sub"></p></div>
       <button class="btn" type="button" data-close>닫기</button>
@@ -534,6 +566,7 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
       <div class="field"><label for="l-pw">비밀번호</label><input id="l-pw" type="password" autocomplete="current-password"></div>
       <button class="btn primary" id="l-submit" type="submit">로그인</button>
       <p class="msg" id="l-msg" role="status"></p>
+      <p class="hint" id="l-hint" hidden></p>
     </form>
     <form class="form" id="join-form" novalidate hidden>
       <div class="field"><label for="j-name">이름</label><input id="j-name" type="text" maxlength="30" autocomplete="name"><small>예약할 때 학원에 보이는 이름이에요.</small></div>
@@ -550,6 +583,23 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
       <button class="btn primary" id="p-submit" type="submit">이름 등록</button>
       <p class="msg" id="p-msg" role="status"></p>
     </form>
+    <button class="btn gate-foot" id="gate-app" type="button">휴대폰에 앱으로 두는 방법</button>
+  </div>
+
+  <div class="sheet" id="sheet-aid" role="dialog" aria-modal="true" aria-labelledby="ai-title" hidden>
+    <div class="sheet-head">
+      <div><h2 id="ai-title">관리자 아이디</h2><p>이메일 대신 아이디와 비밀번호로 로그인할 수 있어요.</p></div>
+      <button class="btn" type="button" data-close>닫기</button>
+    </div>
+    <form class="form" id="aid-form" novalidate>
+      <div class="field"><label for="aid-id">관리자 아이디</label><input id="aid-id" type="text" maxlength="20" value="elmuelmu" autocomplete="off" autocapitalize="none" spellcheck="false"><small>영문 소문자와 숫자로 4~20자</small></div>
+      <div class="field"><label for="aid-pw">새 비밀번호</label><input id="aid-pw" type="password" autocomplete="new-password"><small>6자 이상. 여기서 직접 정해요.</small></div>
+      <div class="field"><label for="aid-pw2">새 비밀번호 다시 한 번</label><input id="aid-pw2" type="password" autocomplete="new-password"></div>
+      <button class="btn primary" id="aid-submit" type="submit">관리자 아이디 만들기</button>
+      <p class="msg" id="aid-msg" role="status"></p>
+    </form>
+    <p class="hint">만든 뒤에는 관리자용 주소에서 이 아이디와 비밀번호로 로그인해요. 지금 쓰는 이메일 로그인도 그대로 남아 있어요.</p>
+    <p class="hint">비밀번호는 로그인 서비스에만 저장되고, 이 사이트의 파일이나 데이터베이스에는 남지 않아요.</p>
   </div>
 
   <div class="sheet" id="sheet-requests" role="dialog" aria-modal="true" aria-labelledby="rq-title" hidden>
@@ -648,8 +698,8 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
 </div>
 
 <script src="config.js"></script>
-<script src="store.js?v=17"></script>
-<script src="admin-page.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="store.js?v=18"></script>
+<script src="admin-page.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>
