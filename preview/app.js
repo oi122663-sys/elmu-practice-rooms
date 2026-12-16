@@ -6,7 +6,7 @@
 
 const Store = window.ElmuStore;
 const FIREBASE_VERSION = '13.4.0';
-const APP_VER = '15';
+const APP_VER = '16';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 고정 자료: 배치도에서 옮긴 방 (단위 cm) ---------- */
@@ -99,7 +99,8 @@ const S = {
   fail: false, waiting: false,
   sheetRoom: null, pending: false,
   backTo: null, wantStart: undefined, members: null, membersFail: false,
-  upcoming: null, upFail: false, upNames: {}
+  upcoming: null, upFail: false, upNames: {},
+  lessons: {}, lessonDb: { w: {}, d: {} }, lesEd: { scope: 'w', key: '1' }
 };
 /* 관리자용 주소(admin.html)에서는 관리자 기능만, 학생용 주소에서는 학생 예약만 연다.
  * 미리 보기는 한 화면에서 둘 다 보여 준다. */
@@ -121,10 +122,65 @@ const waitingOk = () => S.st.kind === 'firebase' && S.st.ready && !isAdmin() && 
 const wrongPage = () => S.st.kind === 'firebase' && S.st.ready && !!S.st.account && (ADMIN_PAGE ? (!S.st.isAdmin && !!S.st.student) : !!S.st.isAdmin);
 const seesNames = () => isAdmin() || (S.cfg.showNames && approved());
 const isMine = b => !!S.st.uid && b.u === S.st.uid;
-const canCancel = b => !!S.store && !!S.st.uid && (isAdmin() || isMine(b));
-const roomItems = id => S.items[id] || [];
+const canCancel = b => !b.L && !!S.store && !!S.st.uid && (isAdmin() || isMine(b));
+/* ---------- 레슨 시간 ----------
+ * 사이트의 lessons.json 에 적어 둔 레슨 시간. 그 시간은 예약 칸에 "레슨"으로 미리 막혀 나온다.
+ * 모양: { "days": { "2026-12-16": { "509": [["18:00", "18:30"]] } } }  (호실 번호, 시작, 끝)
+ * 학생 이름 같은 것은 넣지 않는다: 누구나 볼 수 있는 파일이다. */
+const ROOM_BY_NO = Object.fromEntries(ROOMS.map(r => [String(parseInt(r.name, 10)), r]));
+const toMin = v => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(v == null ? '' : v).trim()); if (!m) return NaN; const t = Number(m[1]) * 60 + Number(m[2]); return Number(m[1]) <= 24 && Number(m[2]) < 60 && t <= 1440 ? t : NaN; };
+function readLessons(raw) {
+  const out = {}, days = raw && typeof raw === 'object' && raw.days && typeof raw.days === 'object' ? raw.days : {};
+  for (const date of Object.keys(days)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !days[date] || typeof days[date] !== 'object') continue;
+    for (const no of Object.keys(days[date])) {
+      const r = ROOM_BY_NO[String(parseInt(no, 10))], list = days[date][no];
+      if (!r || !Array.isArray(list)) continue;
+      for (const pair of list) {
+        if (!Array.isArray(pair)) continue;
+        const s = toMin(pair[0]), e = toMin(pair[1]);
+        if (!(s < e)) continue;
+        ((out[date] = out[date] || {})[r.id] = out[date][r.id] || []).push([s, e]);
+      }
+    }
+  }
+  return out;
+}
+let lessonsAt = 0;
+function loadLessons() {
+  if (typeof fetch !== 'function') return Promise.resolve(false);
+  lessonsAt = Date.now();
+  return fetch('lessons.json', { cache: 'no-store' }).then(res => res && res.ok ? res.json() : null).then(raw => {
+    if (!raw) return false;
+    S.lessons = readLessons(raw);
+    paint();
+    return true;
+  }).catch(() => false);
+}
+/* 관리자가 관리자용 주소의 "레슨 시간표"에서 넣은 것은 데이터베이스에 있다: 매주 반복(w)과 하루만(d). */
+const dowOf = date => { const p = String(date).split('-').map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay(); };
+const cellRanges = list => (list || []).map(t => [t, t + 30]);
+const fileRanges = (date, id) => ((S.lessons || {})[date] || {})[id] || [];
+const weekRanges = (date, id) => cellRanges(((S.lessonDb.w || {})[dowOf(date)] || {})[id]);
+const dayRanges = (date, id) => cellRanges(((S.lessonDb.d || {})[date] || {})[id]);
+function joinRanges(ranges) {
+  const out = [];
+  for (const r of ranges.slice().sort((a, b) => a[0] - b[0])) {
+    const last = out[out.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]); else out.push([r[0], r[1]]);
+  }
+  return out;
+}
+const lessonItems = id => joinRanges(fileRanges(S.date, id).concat(weekRanges(S.date, id), dayRanges(S.date, id)))
+  .map(r => ({ L: true, id: 'L' + r[0], s: r[0], e: r[1] }));
+/* 그 방의 그날 예약에 레슨 시간을 합친 목록. 레슨에는 L 표시가 붙는다. */
+const roomItems = id => {
+  const own = S.items[id] || [], les = lessonItems(id);
+  return les.length ? own.concat(les).sort((a, b) => a.s - b.s) : own;
+};
 /* b.p 가 참이면 학생이 신청하고 관리자 승인을 기다리는 예약이다 */
 function labelFor(roomId, b, names) {
+  if (b.L) return { text: '레슨', note: '' };
   const d = (((names || S.names)[roomId] || {})[Store.hhmm(b.s)]) || null;
   if (seesNames() && d && d.name) return { text: (b.p ? '대기 · ' : '') + String(d.name), note: d.note ? String(d.note) : '' };
   if (isMine(b)) return { text: b.p ? '내 신청 · 승인 대기' : '내 예약', note: '' };
@@ -314,6 +370,7 @@ function paint() {
   $('#demo-student').setAttribute('aria-pressed', String(!admin));
   $('#demo-admin').setAttribute('aria-pressed', String(admin));
   $('#btn-settings').hidden = !admin;
+  $('#btn-lessons').hidden = !admin;
   const memBtn = $('#btn-members'), joinN = admin && S.members ? S.members.filter(m => !m.ok).length : 0;
   memBtn.hidden = !admin;
   memBtn.textContent = joinN ? '학생 목록 · 가입 대기 ' + joinN + '명' : '학생 목록';
@@ -383,15 +440,18 @@ function paint() {
     const list = roomItems(r.id), node = mapNodes[r.id];
     let cls = 'free', st = '', dt = '';
     total[r.kind]++;
-    count += list.length;
+    const booked = list.filter(b => !b.L).length;
+    count += booked;
     if (isToday) {
       const cur = list.find(b => b.s <= now.min && now.min < b.e);
       const next = list.find(b => b.s > now.min);
-      if (cur && cur.p) { cls = 'later'; st = '승인 대기'; dt = hm(cur.e) + '까지'; }
+      if (cur && cur.L) { cls = 'busy'; st = '레슨 중'; dt = hm(cur.e) + '까지'; }
+      else if (cur && cur.p) { cls = 'later'; st = '승인 대기'; dt = hm(cur.e) + '까지'; }
       else if (cur) { cls = 'busy'; st = '사용 중'; dt = hm(cur.e) + '까지'; }
-      else if (next) { cls = 'later'; st = '비어 있음'; dt = hm(next.s) + '부터 예약'; free[r.kind]++; }
+      else if (next) { cls = 'later'; st = '비어 있음'; dt = hm(next.s) + (next.L ? '부터 레슨' : '부터 예약'); free[r.kind]++; }
       else { st = '비어 있음'; free[r.kind]++; }
-    } else if (list.length) { cls = 'later'; st = '예약 ' + list.length + '건'; dt = hm(list[0].s) + '부터'; }
+    } else if (booked) { cls = 'later'; st = '예약 ' + booked + '건'; dt = hm(list[0].s) + '부터'; }
+    else if (list.length) { cls = 'later'; st = '레슨 있음'; dt = hm(list[0].s) + '부터'; }
     else { st = '예약 없음'; }
     node.g.setAttribute('class', 'room pick ' + cls);
     node.g.setAttribute('aria-label', r.name + ', ' + st + (dt ? ', ' + dt : ''));
@@ -428,7 +488,7 @@ function paint() {
       if (z <= a) continue;
       const lb = labelFor(r.id, b);
       const done = isPast || (isToday && b.e <= now.min);
-      const bar = h('button', { class: 'tt-bar' + (done ? ' done' : (isMine(b) ? ' mine' : '') + (b.p ? ' pend' : '')), type: 'button', tabindex: -1, 'data-room': r.id, title: hm(b.s) + '–' + hm(b.e) + ' ' + lb.text, text: lb.text });
+      const bar = h('button', { class: 'tt-bar' + (b.L ? ' lesson' : '') + (done ? ' done' : (isMine(b) ? ' mine' : '') + (b.p ? ' pend' : '')), type: 'button', tabindex: -1, 'data-room': r.id, title: hm(b.s) + '–' + hm(b.e) + ' ' + lb.text, text: lb.text });
       bar.style.left = ((a - c.open) / c.slot * cellW + 2) + 'px';
       bar.style.width = Math.max((z - a) / c.slot * cellW - 3, 8) + 'px';
       track.append(bar);
@@ -444,12 +504,13 @@ function paint() {
   if (!$('#sheet-members').hidden) paintMembers();
   if (!$('#sheet-requests').hidden) { if (hasList()) paintRequests(); else closeSheets(); }
   if (!$('#sheet-app').hidden) paintApp();
+  if (!$('#sheet-lessons').hidden) { if (admin) paintLessons(); else closeSheets(); }
   paintAppBar();
   notifyPoke();
 }
 
 /* ---------- 옆 패널 ---------- */
-const SHEETS = ['sheet-room', 'sheet-set', 'sheet-login', 'sheet-members', 'sheet-requests', 'sheet-app'];
+const SHEETS = ['sheet-room', 'sheet-set', 'sheet-login', 'sheet-members', 'sheet-requests', 'sheet-app', 'sheet-lessons'];
 function showSheet(id) {
   $('#shade').hidden = false;
   for (const k of SHEETS) $('#' + k).hidden = k !== id;
@@ -495,8 +556,9 @@ function paintRoomSheet(fresh, preferStart) {
     const lb = labelFor(r.id, b);
     const who = h('div', { class: 'who' }, h('b', { class: 'num', text: hm(b.s) + ' – ' + hm(b.e) }), h('span', { text: lb.text }));
     if (lb.note) who.append(h('small', { text: lb.note }));
+    if (b.L) who.append(h('small', { text: '레슨 시간이라 예약할 수 없어요.' }));
     if (isMine(b) && !isAdmin()) who.append(h('small', { text: b.p ? '관리자 승인을 기다리는 중이에요.' : '승인된 예약이에요.' }));
-    const li = h('li', { class: (isMine(b) ? 'mine' : '') + (b.p ? ' pend' : '') }, who);
+    const li = h('li', { class: (b.L ? 'lesson' : '') + (isMine(b) ? 'mine' : '') + (b.p ? ' pend' : '') }, who);
     const over = isPast || (isToday && b.e <= now.min);
     const acts = h('div', { class: 'acts' });
     if (isAdmin() && b.p && !over) {
@@ -552,7 +614,7 @@ function paintRoomSheet(fresh, preferStart) {
     for (let t = c.open; t + c.slot <= c.close; t += c.slot) {
       const past = isToday && t + c.slot <= now.min;
       const hit = list.find(x => x.s < t + c.slot && t < x.e), taken = !!hit;
-      const o = h('option', { value: t, text: hm(t) + (taken ? (hit.p ? ' (승인 대기)' : ' (예약됨)') : past ? ' (지남)' : '') });
+      const o = h('option', { value: t, text: hm(t) + (taken ? (hit.L ? ' (레슨)' : hit.p ? ' (승인 대기)' : ' (예약됨)') : past ? ' (지남)' : '') });
       o.disabled = past || taken;
       if (!o.disabled) { if (firstOk == null) firstOk = t; if (t === keep) chosen = t; }
       selS.append(o);
@@ -605,6 +667,7 @@ async function onSubmit(ev) {
   const end = start + len;
   if (start < c.open || end > c.close || (c.max > 0 && len > c.max)) { setMsg('#f-msg', '운영 시간 안에서 골라 주세요.', 'err'); return; }
   if (date < now.date || (date === now.date && end <= now.min)) { setMsg('#f-msg', '이미 지난 시간이에요.', 'err'); return; }
+  if (overlaps(lessonItems(roomId), start, end)) { setMsg('#f-msg', '이 시간에는 레슨이 있어요. 시간을 다시 골라 주세요.', 'err'); return; }
   if (overlaps(roomItems(roomId), start, end)) { setMsg('#f-msg', '이 시간에는 이미 예약이 있어요. 시간을 다시 골라 주세요.', 'err'); return; }
   const once = myOnDay();
   if (once) { setMsg('#f-msg', onceText(once), 'err'); return; }
@@ -741,6 +804,89 @@ async function onSaveSettings(ev) {
   }
   S.pending = false;
   $('#s-submit').disabled = false;
+  paint();
+}
+
+/* ---------- 레슨 시간표 (관리자) ----------
+ * 방과 시간으로 된 표에서 레슨이 있는 칸을 누르면 그 시간이 예약 화면에 "레슨"으로 막힌다.
+ * "매주 반복"은 고른 요일마다, "하루만"은 고른 날짜에만 들어간다. 누르는 대로 바로 저장한다. */
+const DOWS = [['1', '월'], ['2', '화'], ['3', '수'], ['4', '목'], ['5', '금'], ['6', '토'], ['0', '일']];
+const DOW_NAME = Object.fromEntries(DOWS);
+function openLessons() {
+  if (!isAdmin()) return;
+  setMsg('#ls-msg', '');
+  S.sheetRoom = null;
+  showSheet('sheet-lessons');
+  paintLessons();
+  $('#sheet-lessons [data-close]').focus();
+}
+function lessonScope(scope, key) {
+  S.lesEd = { scope, key: String(key) };
+  setMsg('#ls-msg', '');
+  paintLessons();
+}
+function paintLessons() {
+  const ed = S.lesEd, c = S.cfg, week = ed.scope === 'w';
+  $('#ls-week').setAttribute('aria-pressed', String(week));
+  $('#ls-day').setAttribute('aria-pressed', String(!week));
+  const dows = $('#ls-dows');
+  dows.hidden = !week;
+  dows.textContent = '';
+  for (const [k, name] of DOWS) dows.append(h('button', { type: 'button', 'data-dow': k, 'aria-pressed': String(week && ed.key === k), text: name }));
+  $('#ls-date-field').hidden = week;
+  if (!week && $('#ls-date').value !== ed.key) $('#ls-date').value = ed.key;
+  const own = (week ? S.lessonDb.w : S.lessonDb.d) || {};
+  const mine = own[ed.key] || {};
+  $('#ls-hint').textContent = week
+    ? '매주 ' + DOW_NAME[ed.key] + '요일의 레슨이에요. 레슨이 있는 칸을 누르면 색이 칠해지고, 다시 누르면 지워져요.'
+    : dateLabel(ed.key) + ' 하루만의 레슨이에요. 빗금 칸은 매주 반복 시간표나 보내 주신 일정표로 이미 들어간 레슨이에요.';
+
+  const grid = $('#ls-grid'), n = Math.ceil((c.close - c.open) / c.slot), cw = c.slot === 60 ? 64 : 40;
+  grid.textContent = '';
+  grid.style.setProperty('--cw', cw + 'px');
+  grid.style.setProperty('--n', n);
+  const ht = h('div', { class: 'tt-track' });
+  for (let t = c.open; t < c.close; t += 60) {
+    const cell = h('div', { class: 'tt-hour', text: hm(t) });
+    cell.style.width = (cw * Math.min(60 / c.slot, (c.close - t) / c.slot)) + 'px';
+    ht.append(cell);
+  }
+  grid.append(h('div', { class: 'tt-row head' }, h('div', { class: 'tt-label' }, h('small', { text: '방 / 시간' })), ht));
+  const ul = $('#ls-list');
+  ul.textContent = '';
+  for (const r of ROOMS) {
+    const set = new Set(mine[r.id] || []);
+    const fixed = week ? [] : joinRanges(fileRanges(ed.key, r.id).concat(weekRanges(ed.key, r.id)));
+    const track = h('div', { class: 'tt-track', 'data-room': r.id });
+    for (let i = 0; i < n; i++) {
+      const t = c.open + i * c.slot;
+      let on = false;
+      for (let x = t; x < t + c.slot; x += 30) if (set.has(x)) on = true;
+      const fix = !on && fixed.some(f => f[0] < t + c.slot && t < f[1]);
+      const cls = 'tt-cell ls-cell' + (t % 60 !== 0 ? ' half' : '') + (on ? ' on' : '') + (fix ? ' fixed' : '');
+      if (fix) track.append(h('div', { class: cls, title: r.name + ' ' + hm(t) + ' 이미 들어간 레슨' }));
+      else track.append(h('button', { class: cls, type: 'button', 'data-room': r.id, 'data-start': t, 'aria-pressed': String(on), 'aria-label': r.name + ' ' + hm(t) + (on ? ' 레슨 지우기' : ' 레슨 넣기') }));
+    }
+    grid.append(h('div', { class: 'tt-row' },
+      h('div', { class: 'tt-label' }, h('b', { text: r.name }), h('small', { text: r.kind === 'grand' ? '그랜드' : '업라이트' })), track));
+    for (const g of joinRanges(cellRanges(mine[r.id]))) {
+      const btn = h('button', { class: 'btn danger', type: 'button', text: '지우기' });
+      btn.addEventListener('click', () => saveLessons(r.id, g[0], g[1], false));
+      ul.append(h('li', { class: 'lesson' }, h('div', { class: 'who' }, h('b', { class: 'num', text: hm(g[0]) + ' – ' + hm(g[1]) }), h('span', { text: r.name + ' 레슨' })), h('div', { class: 'acts' }, btn)));
+    }
+  }
+  if (!ul.childNodes.length) ul.append(h('li', { class: 'empty', text: week ? '이 요일에는 넣은 레슨이 아직 없어요.' : '이 날짜에만 넣은 레슨은 아직 없어요.' }));
+}
+async function saveLessons(roomId, start, end, on) {
+  if (!S.store || !S.store.setLessons || !isAdmin()) return;
+  const ed = S.lesEd, starts = [];
+  for (let t = start; t < end; t += 30) starts.push(t);
+  try {
+    await S.store.setLessons(ed.scope, ed.key, roomId, starts, on);
+    setMsg('#ls-msg', on ? '레슨 시간을 넣었어요.' : '레슨 시간을 지웠어요.', 'ok');
+  } catch (e) {
+    setMsg('#ls-msg', e && e.code === 'denied' ? '관리자 계정만 레슨 시간표를 바꿀 수 있어요.' : errText(e), 'err');
+  }
   paint();
 }
 
@@ -994,6 +1140,7 @@ function useStore(store) {
     watchNames();
     paint();
   });
+  if (store.watchLessons) store.watchLessons(v => { S.lessonDb = v && v.w && v.d ? v : { w: {}, d: {} }; paint(); });
   watchDay();
 }
 
@@ -1379,6 +1526,7 @@ function wireApp() {
   document.addEventListener('keydown', unlockAudio);
   document.addEventListener('visibilitychange', () => {
     if (!pageShown()) return;
+    if (Date.now() - lessonsAt > 60000) loadLessons();
     for (const arm of toastTimers.splice(0)) arm();
     notifyPoke();
   });
@@ -1401,6 +1549,15 @@ function wire() {
   $('#d-next').addEventListener('click', () => setDate(addDays(S.date, 1)));
   $('#d-today').addEventListener('click', () => setDate(kstNow().date));
   $('#btn-settings').addEventListener('click', openSettings);
+  $('#btn-lessons').addEventListener('click', openLessons);
+  $('#ls-week').addEventListener('click', () => lessonScope('w', S.lesEd.scope === 'w' ? S.lesEd.key : String(dowOf(S.date))));
+  $('#ls-day').addEventListener('click', () => lessonScope('d', S.lesEd.scope === 'd' ? S.lesEd.key : S.date));
+  $('#ls-dows').addEventListener('click', e => { const b = e.target.closest('[data-dow]'); if (b) lessonScope('w', b.dataset.dow); });
+  $('#ls-date').addEventListener('change', () => { const v = $('#ls-date').value; if (/^\d{4}-\d{2}-\d{2}$/.test(v)) lessonScope('d', v); });
+  $('#ls-grid').addEventListener('click', e => {
+    const b = e.target.closest('button.ls-cell');
+    if (b) saveLessons(b.dataset.room, Number(b.dataset.start), Number(b.dataset.start) + S.cfg.slot, b.getAttribute('aria-pressed') !== 'true');
+  });
   $('#btn-login').addEventListener('click', () => openLogin('login'));
   $('#btn-members').addEventListener('click', openMembers);
   $('#btn-requests').addEventListener('click', openRequests);
@@ -1453,7 +1610,8 @@ async function start() {
   dressPage();
   baseTitle = document.title || '';
   paint();
-  setInterval(() => { if (S.store) watchUp(); paint(); }, 30000);
+  setInterval(() => { if (S.store) watchUp(); if (Date.now() - lessonsAt > 5 * 60000) loadLessons(); paint(); }, 30000);
+  loadLessons();
   const config = window.ELMU_FIREBASE_CONFIG;
   if (config && config.apiKey && config.databaseURL) {
     registerWorker();

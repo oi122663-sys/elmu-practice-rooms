@@ -9,6 +9,8 @@
  *                                 p: true 는 학생이 신청하고 관리자 승인을 기다리는 칸.
  *                                 관리자가 승인하면 p가 빠진다. p가 없는 칸은 확정된 예약.
  *   names/{날짜}/{방}/{HHMM}      예약 첫 칸에만 { u, name, note }
+ *   lessons/w/{요일}/{방}/{HHMM}  매주 그 요일의 레슨 시간 (true). 요일은 0(일)~6(토)
+ *   lessons/d/{날짜}/{방}/{HHMM}  그 날만의 레슨 시간 (true). 방과 시간만 적고 이름은 넣지 않는다.
  * 30분 한 칸이 노드 하나라서, 이미 있는 칸에는 규칙이 쓰기를 막는다.
  * 여러 칸을 한 번에 쓰므로 한 칸이라도 겹치면 예약 전체가 들어가지 않는다.
  *
@@ -100,6 +102,32 @@
     return found;
   }
   /* slots 를 날짜째로 받은 덩어리를 { 날짜: { 방: [예약] } } 로 묶는다 */
+  /* 레슨 시간표를 { w: { 요일: { 방: [시작 분, ...] } }, d: { 날짜: { 방: [...] } } } 로 고른다. 모양이 다른 것은 버린다. */
+  function lessonPlace(scope, key, room) {
+    if (ROOM_IDS.indexOf(room) === -1) return false;
+    if (scope === 'w') return /^[0-6]$/.test(String(key));
+    if (scope === 'd') return /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(String(key));
+    return false;
+  }
+  function lessonTree(tree) {
+    var out = { w: {}, d: {} };
+    if (!tree || typeof tree !== 'object') return out;
+    ['w', 'd'].forEach(function (scope) {
+      var part = tree[scope];
+      if (!part || typeof part !== 'object') return;
+      Object.keys(part).forEach(function (key) {
+        var rooms = part[key];
+        if (!rooms || typeof rooms !== 'object') return;
+        Object.keys(rooms).forEach(function (room) {
+          var cells = rooms[room];
+          if (!lessonPlace(scope, key, room) || !cells || typeof cells !== 'object') return;
+          var list = Object.keys(cells).filter(function (k) { return /^([01][0-9]|2[0-3])(00|30)$/.test(k) && cells[k] === true; }).map(toMin).sort(function (x, y) { return x - y; });
+          if (list.length) (out[scope][key] = out[scope][key] || {})[room] = list;
+        });
+      });
+    });
+    return out;
+  }
   function groupDays(tree) {
     var out = {};
     if (!tree || typeof tree !== 'object') return out;
@@ -371,6 +399,22 @@
           return fb.set(fb.ref(db, 'labels'), map).then(function () { return true; });
         }).catch(function () { return false; });
       },
+      /* 레슨 시간표. 누구나 읽고 관리자만 적는다.
+       * lessons/w/{요일 0(일)~6(토)}/{방}/{HHMM}: true 는 매주 그 요일, lessons/d/{날짜}/{방}/{HHMM}: true 는 그 날만.
+       * 방과 시간만 적는다. 학생이나 선생님 이름은 넣지 않는다. */
+      watchLessons: function (cb) {
+        return fb.onValue(fb.ref(db, 'lessons'), function (s) { cb(lessonTree(s.val())); }, function () { cb(null); });
+      },
+      setLessons: function (scope, key, room, starts, on) {
+        if (!st.live) return Promise.reject(err('offline'));
+        if (!lessonPlace(scope, key, room)) return Promise.reject(err('failed'));
+        var map = {};
+        starts.forEach(function (t) { map[hhmm(t)] = on ? true : null; });
+        return withTimeout(fb.update(fb.ref(db, 'lessons/' + scope + '/' + key + '/' + room), map), 12000).catch(function (e2) {
+          if (denied(e2)) throw err('denied');
+          throw (e2 && e2.code === 'slow') ? e2 : err('failed');
+        });
+      },
       signOut: function () { return fb.signOut(auth); }
     };
   }
@@ -385,6 +429,7 @@
     var userSubs = [];
     var subs = [], settings = null, days = {}, names = {};
     var setSubs = [], daySubs = [], nameSubs = [], fromSubs = [], nameFromSubs = [];
+    var lessons = {}, lessonSubs = [];
     function fromTree(src, fromDate) {
       var out = {};
       Object.keys(src).forEach(function (d) { if (d >= fromDate) out[d] = src[d]; });
@@ -396,6 +441,7 @@
       daySubs.forEach(function (w) { w.cb(groupDay(days[w.date])); });
       nameSubs.forEach(function (w) { w.cb(JSON.parse(JSON.stringify(names[w.date] || {}))); });
       userSubs.forEach(function (f) { f(userList(people)); });
+      lessonSubs.forEach(function (f) { f(lessonTree(lessons)); });
       fromSubs.forEach(function (w) { w.cb(groupDays(fromTree(days, w.date))); });
       nameFromSubs.forEach(function (w) { w.cb(fromTree(names, w.date)); });
     }
@@ -461,6 +507,16 @@
       watchUsers: function (cb) { userSubs.push(cb); cb(userList(people)); return function () { userSubs = userSubs.filter(function (f) { return f !== cb; }); }; },
       removeUser: function (uid) { return later(function () { if (!st.isAdmin) throw err('denied'); delete people[uid]; fire(); }); },
       approveUser: function (uid) { return later(function () { if (!st.isAdmin) throw err('denied'); if (!people[uid]) throw err('gone'); people[uid].ok = true; fire(); }); },
+      watchLessons: function (cb) { lessonSubs.push(cb); cb(lessonTree(lessons)); return function () { lessonSubs = lessonSubs.filter(function (f) { return f !== cb; }); }; },
+      setLessons: function (scope, key, room, starts, on) {
+        return later(function () {
+          if (!st.isAdmin) throw err('denied');
+          if (!lessonPlace(scope, key, room)) throw err('failed');
+          var cells = ((lessons[scope] = lessons[scope] || {})[key] = lessons[scope][key] || {})[room] = lessons[scope][key][room] || {};
+          starts.forEach(function (t) { if (on) cells[hhmm(t)] = true; else delete cells[hhmm(t)]; });
+          fire();
+        });
+      },
       signUp: function () { return Promise.reject(err('nosignup')); },
       saveProfile: function () { return Promise.reject(err('denied')); },
       signIn: function () { return Promise.reject(err('badlogin')); },
@@ -470,7 +526,7 @@
 
   var api = {
     STEP: STEP, ROOM_IDS: ROOM_IDS, hhmm: hhmm, toMin: toMin, slotKeys: slotKeys,
-    groupDay: groupDay, groupDays: groupDays, overlaps: overlaps, ownOnDay: ownOnDay, normId: normId, validId: validId, userList: userList,
+    groupDay: groupDay, groupDays: groupDays, lessonTree: lessonTree, overlaps: overlaps, ownOnDay: ownOnDay, normId: normId, validId: validId, userList: userList,
     makeFirebaseStore: makeFirebaseStore, makeDemoStore: makeDemoStore
   };
   root.ElmuStore = api;
