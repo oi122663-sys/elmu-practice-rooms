@@ -6,7 +6,7 @@
 
 const Store = window.ElmuStore;
 const FIREBASE_VERSION = '13.4.0';
-const APP_VER = '20';
+const APP_VER = '21';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 고정 자료: 배치도에서 옮긴 방 (단위 cm) ---------- */
@@ -329,18 +329,29 @@ function buildMaps() {
 
 /* ---------- 시간표 뼈대 ---------- */
 const trackNodes = {};
-let cellW = 40;
+let cellW = 40, fitW = 0, tight = false;
+/* 시간표가 들어갈 자리의 너비. 화면에 안 보일 때(로그인 화면)는 0 이다. */
+function ttRoom() {
+  const box = $('#tt').parentNode;
+  return box && box.clientWidth > 0 ? box.clientWidth : 0;
+}
 function buildTable() {
   const tt = $('#tt'), c = S.cfg;
   tt.textContent = '';
   const n = Math.ceil((c.close - c.open) / c.slot);
-  cellW = c.slot === 60 ? 64 : 40;
+  const base = c.slot === 60 ? 64 : 40, perHour = 60 / c.slot;
+  /* 하루가 옆으로 넘기지 않고 한눈에 들어오게, 자리가 좁으면 칸을 줄인다 */
+  fitW = ttRoom();
+  const lw = fitW && fitW < 620 ? 58 : 104;
+  cellW = fitW ? Math.max(Math.min(base, Math.floor((fitW - lw) / n * 100) / 100), 16 / perHour) : base;
+  tight = cellW * perHour < 44;
+  tt.className = tight ? 'tt tight' : 'tt';
   tt.style.setProperty('--cw', cellW + 'px');
+  tt.style.setProperty('--lw', lw + 'px');
   tt.style.setProperty('--n', n);
   const ht = h('div', { class: 'tt-track' });
-  const perHour = 60 / c.slot;
   for (let t = c.open; t < c.close; t += 60) {
-    const cell = h('div', { class: 'tt-hour', text: hm(t) });
+    const cell = h('div', { class: 'tt-hour', text: tight ? String(t / 60) : hm(t) });
     cell.style.width = (cellW * Math.min(perHour, (c.close - t) / c.slot)) + 'px';
     ht.append(cell);
   }
@@ -445,14 +456,14 @@ function paint() {
   // 범례와 안내
   $('#lg-free').textContent = isToday ? '지금 비어 있음' : '예약 없음';
   $('#lg-busy-wrap').hidden = !isToday;
-  $('#lg-later').textContent = isToday ? '오늘 뒤에 예약 있음' : '예약 있음';
+  $('#lg-some-wrap').hidden = isToday;
   if (!$('#map-5').hasAttribute('hidden')) {
-    $('#map-hint').textContent = book
+    $('#map-hint').textContent = (isToday ? '배치도는 지금 비어 있는 방을 보여 줘요. ' : '') + '예약된 시간은 아래 방별 시간표에서 한눈에 볼 수 있어요. ' + (book
       ? (admin ? '방을 누르면 그 방의 예약을 보고 새 예약을 넣을 수 있어요.' : '방을 누르면 그 방의 예약을 보고 예약을 신청할 수 있어요.')
       : needsLogin() ? (ADMIN_PAGE ? '방을 누르면 그 방의 예약 시간을 볼 수 있어요. 예약을 넣거나 승인하려면 관리자로 로그인해 주세요.'
         : '방을 누르면 그 방의 예약 시간을 볼 수 있어요. 예약하려면 먼저 로그인해 주세요.')
       : waitingOk() ? '방을 누르면 그 방의 예약 시간을 볼 수 있어요. 가입이 승인되면 예약을 신청할 수 있어요.'
-      : '방을 누르면 그 방의 예약 시간을 볼 수 있어요.';
+      : '방을 누르면 그 방의 예약 시간을 볼 수 있어요.');
   }
   const offer = book || needsLogin() || needsProfile() || waitingOk();
   $('#tt-hint').textContent = book
@@ -472,16 +483,15 @@ function paint() {
     total[r.kind]++;
     const booked = list.filter(b => !b.L).length;
     count += booked;
+    /* 배치도는 지금 상태만 보여 준다. 뒤에 잡힌 시간은 아래 방별 시간표에서 본다. */
     if (isToday) {
       const cur = list.find(b => b.s <= now.min && now.min < b.e);
-      const next = list.find(b => b.s > now.min);
       if (cur && cur.L) { cls = 'busy'; st = '레슨 중'; dt = hm(cur.e) + '까지'; }
-      else if (cur && cur.p) { cls = 'later'; st = '승인 대기'; dt = hm(cur.e) + '까지'; }
+      else if (cur && cur.p) { cls = 'busy'; st = '승인 대기'; dt = hm(cur.e) + '까지'; }
       else if (cur) { cls = 'busy'; st = '사용 중'; dt = hm(cur.e) + '까지'; }
-      else if (next) { cls = 'later'; st = '비어 있음'; dt = hm(next.s) + (next.L ? '부터 레슨' : '부터 예약'); free[r.kind]++; }
       else { st = '비어 있음'; free[r.kind]++; }
-    } else if (booked) { cls = 'later'; st = '예약 ' + booked + '건'; dt = hm(list[0].s) + '부터'; }
-    else if (list.length) { cls = 'later'; st = '레슨 있음'; dt = hm(list[0].s) + '부터'; }
+    } else if (booked) { cls = 'some'; st = '예약 ' + booked + '건'; }
+    else if (list.length) { cls = 'some'; st = '레슨 있음'; }
     else { st = '예약 없음'; }
     node.g.setAttribute('class', 'room pick ' + cls);
     node.g.setAttribute('aria-label', r.name + ', ' + st + (dt ? ', ' + dt : ''));
@@ -500,7 +510,9 @@ function paint() {
   if (isToday) sum.append(stat('지금 빈 그랜드', free.grand, total.grand), stat('지금 빈 업라이트', free.upright, total.upright), stat('오늘 예약', count + '건'));
   else sum.append(stat(isPast ? '지난 예약' : '이 날 예약', count + '건'));
 
-  // 시간표
+  // 시간표 (자리의 너비가 바뀌었으면 칸 크기부터 다시 맞춘다)
+  const room = ttRoom();
+  if (room && Math.abs(room - fitW) > 1) buildTable();
   const n = Math.ceil((c.close - c.open) / c.slot);
   for (const r of ROOMS) {
     const track = trackNodes[r.id], list = roomItems(r.id);
@@ -518,9 +530,10 @@ function paint() {
       if (z <= a) continue;
       const lb = labelFor(r.id, b);
       const done = isPast || (isToday && b.e <= now.min);
-      const bar = h('button', { class: 'tt-bar' + (b.L ? ' lesson' : '') + (done ? ' done' : (isMine(b) ? ' mine' : '') + (b.p ? ' pend' : '')), type: 'button', tabindex: -1, 'data-room': r.id, title: hm(b.s) + '–' + hm(b.e) + ' ' + lb.text, text: lb.text });
-      bar.style.left = ((a - c.open) / c.slot * cellW + 2) + 'px';
-      bar.style.width = Math.max((z - a) / c.slot * cellW - 3, 8) + 'px';
+      const bw = Math.max((z - a) / c.slot * cellW - (tight ? 2 : 3), tight ? 5 : 8);
+      const bar = h('button', { class: 'tt-bar' + (bw < 36 ? ' slim' : '') + (b.L ? ' lesson' : '') + (done ? ' done' : (isMine(b) ? ' mine' : '') + (b.p ? ' pend' : '')), type: 'button', tabindex: -1, 'data-room': r.id, title: hm(b.s) + '–' + hm(b.e) + ' ' + lb.text, 'aria-label': r.name + ' ' + hm(b.s) + '–' + hm(b.e) + ' ' + lb.text, text: lb.text });
+      bar.style.left = ((a - c.open) / c.slot * cellW + (tight ? 1 : 2)) + 'px';
+      bar.style.width = bw + 'px';
       track.append(bar);
     }
     if (isToday && now.min >= c.open && now.min <= c.close) {
@@ -1776,6 +1789,9 @@ function wireApp() {
     notifyPoke();
   });
   if (window.addEventListener) {
+    /* 화면 너비가 바뀌면 (휴대폰을 돌리거나 창을 줄이면) 시간표 칸을 다시 맞춘다 */
+    let rz = 0;
+    window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { const w = ttRoom(); if (w && Math.abs(w - fitW) > 1) paint(); }, 150); });
     window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); N.prompt = e; paintAppBar(); if (!$('#sheet-app').hidden) paintApp(); });
     window.addEventListener('appinstalled', () => { N.prompt = null; paintAppBar(); if (!$('#sheet-app').hidden) paintApp(); });
   }
