@@ -9,6 +9,8 @@
  *                                 p: true 는 학생이 신청하고 관리자 승인을 기다리는 칸.
  *                                 관리자가 승인하면 p가 빠진다. p가 없는 칸은 확정된 예약.
  *   names/{날짜}/{방}/{HHMM}      예약 첫 칸에만 { u, name, note }
+ *   day/{날짜}/{uid}             그 학생이 그 날짜에 넣은 신청 하나 { b: 예약 번호, r: 방, s, e }.
+ *                                하루 한 번과 최대 시간은 화면뿐 아니라 데이터베이스 규칙이 이 기록으로 지킨다.
  *   lessons/w/{요일}/{방}/{HHMM}  매주 그 요일의 레슨 시간 (true). 요일은 0(일)~6(토)
  *   lessons/d/{날짜}/{방}/{HHMM}  그 날만의 레슨 시간 (true). 방과 시간만 적고 이름은 넣지 않는다.
  * 30분 한 칸이 노드 하나라서, 이미 있는 칸에는 규칙이 쓰기를 막는다.
@@ -248,7 +250,10 @@
           upd['slots/' + date + '/' + room + '/' + k] = rec;
         });
         upd['names/' + date + '/' + room + '/' + keys[0]] = { u: st.uid, name: name, note: note || '' };
-        /* 학생은 하루에 한 번만: 넣기 전에 그 날짜를 한 번 읽어 자기 신청이 있는지 본다 */
+        /* 학생 신청은 "그 날짜의 내 신청" 기록과 한 묶음으로 들어간다. 규칙이 이 기록으로 하루 한 번과 최대 시간을 지켜서,
+         * 화면을 거치지 않고 넣어도 두 번째 신청이나 더 긴 신청은 데이터베이스가 받지 않는다. */
+        if (pend) upd['day/' + date + '/' + st.uid] = { b: id, r: room, s: s, e: e };
+        /* 학생은 하루에 한 번만: 넣기 전에 그 날짜를 한 번 읽어 자기 신청이 있는지 본다 (까닭을 바로 알려 주려는 것) */
         var first = pend
           ? withTimeout(fb.get(fb.ref(db, 'slots/' + date)), 12000).then(function (snap) {
               if (ownOnDay(snap.val(), st.uid)) throw err('daily');
@@ -273,6 +278,9 @@
         var upd = {};
         booking.keys.forEach(function (k) { upd['slots/' + date + '/' + room + '/' + k] = null; });
         upd['names/' + date + '/' + room + '/' + booking.keys[0]] = null;
+        /* 그 날짜의 신청 기록도 같이 지운다. 학생은 자기 것, 관리자는 그 예약을 넣은 학생 것 */
+        var owner = st.isAdmin ? booking.u : st.uid;
+        if (owner) upd['day/' + date + '/' + owner] = null;
         return withTimeout(fb.update(fb.ref(db), upd), 12000).then(function () {
           if (!st.isAdmin) ping({ k: 'cancel', to: 'admin', d: date, r: room, s: booking.s, e: booking.e, p: !!booking.p });
           else if (booking.u && booking.u !== st.uid) ping({ k: booking.p ? 'no' : 'off', to: booking.u, d: date, r: room, s: booking.s, e: booking.e });
