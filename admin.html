@@ -246,6 +246,12 @@ button.ls-cell.on:hover { background: var(--accent); opacity: .8; }
 .ls-cell.fixed { background: repeating-linear-gradient(135deg, var(--floor) 0 6px, var(--surface) 6px 12px); }
 .sheet.wide { width: min(980px, 100%); }
 .sheet > .tt-scroll { flex: none; }
+.sheet > .card { flex: none; }
+.lp-result { display: flex; flex-direction: column; gap: 10px; }
+.lp-result .seg { align-self: flex-start; }
+.lp-result .blist li { justify-content: flex-start; }
+.lp-result .check { width: 100%; cursor: pointer; }
+.lp-debug { margin: 0; max-height: 240px; overflow: auto; font-size: 11px; white-space: pre-wrap; border: 1px dashed var(--line); border-radius: 10px; padding: 8px; }
 .tt-now { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); z-index: 2; pointer-events: none; }
 .tt-now::before { content: ""; position: absolute; top: -1px; left: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 
@@ -561,6 +567,28 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
       <div><h2 id="ls-title">레슨 시간표</h2><p>레슨이 있는 시간은 학생이 예약할 수 없게 막혀요. 누르는 대로 바로 저장돼요.</p></div>
       <button class="btn" type="button" data-close>닫기</button>
     </div>
+    <section class="card" id="lp-card">
+      <h3>일정표 사진으로 넣기</h3>
+      <p class="hint">주간 일정표 사진을 고르면 5층 방(501호~517호)의 레슨 시간을 읽어 드려요. 여러 장을 한 번에 골라도 돼요. 사진은 이 기기 안에서만 읽고 어디에도 올리지 않아요.</p>
+      <div class="acts-row">
+        <button class="btn primary" id="lp-pick" type="button">사진 고르기</button>
+        <input id="lp-file" type="file" accept="image/*" multiple hidden>
+      </div>
+      <p class="msg" id="lp-msg" role="status"></p>
+      <div class="lp-result" id="lp-result" hidden>
+        <div class="seg" id="lp-mode" aria-label="넣는 방법">
+          <button type="button" id="lp-dated" aria-pressed="true">사진의 날짜에만</button>
+          <button type="button" id="lp-weekly" aria-pressed="false">매주 그 요일마다</button>
+        </div>
+        <ul class="blist" id="lp-list"></ul>
+        <p class="hint" id="lp-note"></p>
+        <div class="acts-row">
+          <button class="btn primary" id="lp-save" type="button">고른 레슨 넣기</button>
+          <button class="btn" id="lp-cancel" type="button">취소</button>
+        </div>
+      </div>
+      <pre class="lp-debug" id="lp-debug" hidden></pre>
+    </section>
     <div class="seg" id="ls-mode" aria-label="매주 반복 또는 하루만">
       <button type="button" id="ls-week" aria-pressed="true">매주 반복</button>
       <button type="button" id="ls-day" aria-pressed="false">하루만</button>
@@ -620,8 +648,8 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
 </div>
 
 <script src="config.js"></script>
-<script src="store.js?v=16"></script>
-<script src="admin-page.js?v=16"></script>
-<script src="app.js?v=16"></script>
+<script src="store.js?v=17"></script>
+<script src="admin-page.js?v=17"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>

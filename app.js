@@ -6,7 +6,7 @@
 
 const Store = window.ElmuStore;
 const FIREBASE_VERSION = '13.4.0';
-const APP_VER = '16';
+const APP_VER = '17';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 고정 자료: 배치도에서 옮긴 방 (단위 cm) ---------- */
@@ -818,6 +818,7 @@ function openLessons() {
   S.sheetRoom = null;
   showSheet('sheet-lessons');
   paintLessons();
+  paintPhoto();
   $('#sheet-lessons [data-close]').focus();
 }
 function lessonScope(scope, key) {
@@ -888,6 +889,143 @@ async function saveLessons(roomId, start, end, on) {
     setMsg('#ls-msg', e && e.code === 'denied' ? '관리자 계정만 레슨 시간표를 바꿀 수 있어요.' : errText(e), 'err');
   }
   paint();
+}
+
+/* ---------- 일정표 사진으로 레슨 넣기 (관리자) ----------
+ * 일정표 사진을 고르면 lesson-photo.js 가 이 기기 안에서 사진을 읽어 5층 방의 레슨 시간을 찾아 준다.
+ * 읽은 것을 먼저 보여 주고, 관리자가 "고른 레슨 넣기"를 눌러야 저장한다. 저장하는 것은 방과 날짜(요일), 시간뿐이다. */
+const PH = { busy: false, raw: [], items: [], mode: 'd', dated: false, skipped: 0 };
+const photoDebug = () => { try { return /[?&]photodebug=1/.test(location.search); } catch (e) { return false; } };
+const PHOTO_WHY = {
+  noboxes: '사진에서 색 테두리가 있는 레슨 칸을 찾지 못했어요.',
+  notimes: '사진 왼쪽의 시간 눈금을 읽지 못했어요.',
+  nodays: '사진 위쪽의 날짜나 요일을 읽지 못했어요.',
+  badimage: '사진 파일을 열지 못했어요.',
+  notess: '글자 읽는 기능을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.'
+};
+function photoLib() {
+  if (window.ELMU_PHOTO) return Promise.resolve(window.ELMU_PHOTO);
+  return new Promise((res, rej) => {
+    const el = document.createElement('script');
+    el.src = 'lesson-photo.js?v=' + APP_VER;
+    el.onload = () => (window.ELMU_PHOTO ? res(window.ELMU_PHOTO) : rej(new Error('nolib')));
+    el.onerror = () => rej(new Error('nolib'));
+    document.head.appendChild(el);
+  });
+}
+/* 고른 넣는 방법(날짜대로, 매주)에 맞춰 보여 줄 목록을 만든다. 같은 방, 같은 시간은 하나로 묶는다. */
+function photoBuild() {
+  const today = kstNow().date, seen = {}, out = [], c = S.cfg;
+  for (const l of PH.raw) {
+    const r = ROOM_BY_NO[l.room];
+    const start = Math.max(l.start, c.open), end = Math.min(l.end, c.close);
+    if (!r || !(start < end) || (PH.mode === 'd' && !l.date)) continue;
+    const key = (PH.mode === 'w' ? l.dow : l.date) + '|' + r.id + '|' + start + '|' + end;
+    if (seen[key]) continue;
+    seen[key] = true;
+    const past = PH.mode === 'd' && l.date < today;
+    out.push({ roomId: r.id, room: r.name, start, end, dow: l.dow, date: l.date, sure: !!l.sure, past, on: !!l.sure && !past });
+  }
+  PH.items = out;
+}
+function paintPhoto() {
+  const has = PH.items.length > 0 || (PH.raw.length > 0 && PH.mode === 'w');
+  $('#lp-pick').disabled = PH.busy;
+  $('#lp-result').hidden = !has;
+  if (!has) return;
+  $('#lp-dated').hidden = !PH.dated;
+  $('#lp-dated').setAttribute('aria-pressed', String(PH.mode === 'd'));
+  $('#lp-weekly').setAttribute('aria-pressed', String(PH.mode === 'w'));
+  const ul = $('#lp-list');
+  ul.textContent = '';
+  PH.items.forEach((x, i) => {
+    const box = h('input', { type: 'checkbox', 'data-i': i });
+    box.checked = x.on;
+    box.disabled = PH.busy;
+    const when = PH.mode === 'w' ? '매주 ' + DOW_NAME[String(x.dow)] + '요일' : dateLabel(x.date);
+    const flags = (x.past ? ' · 지난 날짜' : '') + (x.sure ? '' : ' · 시간을 확인해 주세요');
+    ul.append(h('li', { class: 'lesson' }, h('label', { class: 'check' }, box, h('span', null, when + ' · ' + x.room, h('small', { text: hm(x.start) + ' – ' + hm(x.end) + flags })))));
+  });
+  if (!PH.items.length) ul.append(h('li', { class: 'empty', text: '예약을 받는 시간 안에 드는 레슨이 없어요.' }));
+  $('#lp-note').textContent = (PH.mode === 'w' ? '고른 레슨이 매주 그 요일마다 들어가요.' : '고른 레슨이 사진에 적힌 날짜에만 들어가요.')
+    + (PH.skipped ? ' 5층 방 번호가 없는 레슨 ' + PH.skipped + '칸은 뺐어요.' : '');
+  $('#lp-save').disabled = PH.busy;
+  $('#lp-cancel').disabled = PH.busy;
+}
+async function photoPicked(files) {
+  if (PH.busy || !isAdmin() || !files || !files.length) return;
+  PH.busy = true; PH.raw = []; PH.items = []; PH.skipped = 0;
+  paintPhoto();
+  setMsg('#lp-msg', '사진을 읽을 준비를 하고 있어요. 처음에는 조금 걸려요.');
+  $('#lp-debug').hidden = true;
+  let lib;
+  try { lib = await photoLib(); } catch (e) {
+    PH.busy = false;
+    setMsg('#lp-msg', '사진 읽는 기능을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.', 'err');
+    paintPhoto();
+    return;
+  }
+  const rooms = ROOMS.map(r => String(parseInt(r.name, 10)));
+  let read = 0, why = '', dated = true, dump = '';
+  for (let i = 0; i < files.length; i++) {
+    const head = files.length > 1 ? '사진 ' + (i + 1) + '/' + files.length + ': ' : '';
+    const step = (what, p) => setMsg('#lp-msg', head + (/recogn|칸/.test(what) ? '글자를 읽는 중이에요… ' : '읽을 준비를 하는 중이에요… ') + Math.round(Math.max(0, Math.min(1, p)) * 100) + '%');
+    try {
+      const res = await lib.readFile(files[i], { rooms, today: kstNow().date, debug: photoDebug() }, step);
+      if (photoDebug()) dump += JSON.stringify({ ok: res.ok, why: res.why, size: res.size, boxes: res.boxes, noRoom: res.noRoom, dated: res.dated, lessons: res.lessons, loose: res.loose }) + '\n'
+        + (res.words || []).map(w => w.t + ' @' + [w.x0, w.y0, w.x1, w.y1].map(Math.round).join(',') + (w.again ? ' *' : '')).join('\n') + '\n';
+      if (!res.ok) { why = why || res.why || 'fail'; continue; }
+      read++;
+      PH.skipped += res.noRoom || 0;
+      if (!res.dated) dated = false;
+      for (const l of res.lessons) PH.raw.push(l);
+    } catch (e) { why = why || (e && e.message) || 'fail'; if (photoDebug()) dump += 'error: ' + (e && (e.stack || e.message || e)) + '\n'; }
+  }
+  if (lib.done) lib.done();
+  PH.busy = false;
+  PH.dated = dated && PH.raw.some(l => l.date);
+  PH.mode = PH.dated ? 'd' : 'w';
+  photoBuild();
+  if (photoDebug()) { $('#lp-debug').hidden = false; $('#lp-debug').textContent = dump; }
+  const failed = files.length - read;
+  if (!read) setMsg('#lp-msg', (PHOTO_WHY[why] || '사진을 읽지 못했어요.') + ' 표로 된 주간 일정표 사진인지 확인해 주세요. 아래 표에서 직접 넣을 수도 있어요.', 'err');
+  else if (!PH.items.length) setMsg('#lp-msg', '사진은 읽었지만 5층 방(501호~517호) 레슨은 없었어요.' + (PH.skipped ? ' 5층 방 번호가 없는 레슨 ' + PH.skipped + '칸은 뺐어요.' : ''), failed ? 'err' : '');
+  else setMsg('#lp-msg', '5층 방 레슨 ' + PH.items.length + '건을 읽었어요. 맞는지 보고 「고른 레슨 넣기」를 눌러 주세요.' + (failed ? ' 사진 ' + failed + '장은 읽지 못했어요.' : ''), failed ? 'err' : 'ok');
+  paintPhoto();
+}
+async function photoSave() {
+  if (PH.busy || !isAdmin() || !S.store || !S.store.setLessons) return;
+  const picked = PH.items.filter(x => x.on);
+  if (!picked.length) { setMsg('#lp-msg', '넣을 레슨을 하나 이상 골라 주세요.', 'err'); return; }
+  PH.busy = true;
+  paintPhoto();
+  let n = 0;
+  try {
+    for (const x of picked) {
+      const starts = [];
+      for (let t = x.start; t < x.end; t += 30) starts.push(t);
+      await S.store.setLessons(PH.mode, PH.mode === 'w' ? String(x.dow) : x.date, x.roomId, starts, true);
+      n++;
+    }
+  } catch (e) {
+    PH.busy = false;
+    setMsg('#lp-msg', (n ? n + '건까지 넣고 멈췄어요. ' : '') + (e && e.code === 'denied' ? '관리자 계정만 레슨 시간표를 바꿀 수 있어요.' : errText(e)), 'err');
+    paintPhoto();
+    return;
+  }
+  PH.busy = false;
+  S.lesEd = PH.mode === 'w' ? { scope: 'w', key: String(picked[0].dow) } : { scope: 'd', key: picked[0].date };
+  PH.raw = []; PH.items = [];
+  setMsg('#lp-msg', '레슨 ' + n + '건을 넣었어요. 아래 표에서 확인하고 고칠 수 있어요.', 'ok');
+  paintPhoto();
+  paint();
+  paintLessons();
+}
+function photoClear() {
+  if (PH.busy) return;
+  PH.raw = []; PH.items = [];
+  setMsg('#lp-msg', '');
+  paintPhoto();
 }
 
 /* ---------- 로그인, 회원가입, 이름 등록 ---------- */
@@ -1554,6 +1692,13 @@ function wire() {
   $('#ls-day').addEventListener('click', () => lessonScope('d', S.lesEd.scope === 'd' ? S.lesEd.key : S.date));
   $('#ls-dows').addEventListener('click', e => { const b = e.target.closest('[data-dow]'); if (b) lessonScope('w', b.dataset.dow); });
   $('#ls-date').addEventListener('change', () => { const v = $('#ls-date').value; if (/^\d{4}-\d{2}-\d{2}$/.test(v)) lessonScope('d', v); });
+  $('#lp-pick').addEventListener('click', () => { if (!PH.busy) $('#lp-file').click(); });
+  $('#lp-file').addEventListener('change', () => { const f = Array.from($('#lp-file').files || []); $('#lp-file').value = ''; photoPicked(f); });
+  $('#lp-dated').addEventListener('click', () => { if (!PH.busy && PH.dated) { PH.mode = 'd'; photoBuild(); paintPhoto(); } });
+  $('#lp-weekly').addEventListener('click', () => { if (!PH.busy) { PH.mode = 'w'; photoBuild(); paintPhoto(); } });
+  $('#lp-list').addEventListener('change', e => { const b = e.target, i = b && b.dataset ? Number(b.dataset.i) : NaN; if (PH.items[i]) PH.items[i].on = !!b.checked; });
+  $('#lp-save').addEventListener('click', photoSave);
+  $('#lp-cancel').addEventListener('click', photoClear);
   $('#ls-grid').addEventListener('click', e => {
     const b = e.target.closest('button.ls-cell');
     if (b) saveLessons(b.dataset.room, Number(b.dataset.start), Number(b.dataset.start) + S.cfg.slot, b.getAttribute('aria-pressed') !== 'true');
