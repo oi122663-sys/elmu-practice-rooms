@@ -2,7 +2,9 @@
  * 관리자가 "레슨 시간표"에서 일정표 사진을 고르면, 이 파일이 사진 속 5층 방의 레슨 시간을 찾아 준다.
  * 사진은 이 기기 안에서만 읽는다. 어디에도 올리지 않고, 읽어 낸 것 중 방 번호와 날짜, 시간만 화면에 넘긴다.
  * 읽는 방법: (1) 색 테두리가 있는 레슨 칸을 그림에서 찾고, (2) 글자 읽기(Tesseract)로 왼쪽 시간 눈금,
- *            위쪽 날짜, 칸 안의 방 번호를 읽어서, (3) 칸의 위치를 날짜와 시간으로 바꾼다. */
+ *            위쪽 날짜, 칸 안의 방 번호를 읽어서, (3) 칸의 위치를 날짜와 시간으로 바꾼다.
+ * 일정표는 두 가지를 읽는다. 주간 일정표: 요일이 가로로 나열되고 방 번호는 칸 안에 적혀 있다.
+ *            하루 일정표: 맨 위에 날짜가 한 번 적혀 있고, 방이 가로로 나열되어 방마다 한 줄이다. */
 (function (root) {
   'use strict';
   var TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
@@ -10,13 +12,15 @@
 
   /* ---------- 그림에서 레슨 칸 찾기 ---------- */
   /* 색이 진한 점(칸 테두리, 머리글 바탕)만 남긴 뒤, 이어진 덩어리마다 속이 빈 네모인지 본다. */
-  function colorMask(img) {
+  /* soft: 줄여서 저장한 사진은 테두리 색이 옅어진다. 옅은 색도 받되, 표의 줄(푸른 회색)은 테두리로 보지 않는다. */
+  function colorMask(img, soft) {
     var W = img.width, H = img.height, d = img.data, n = W * H;
     var mask = new Uint8Array(n);
     for (var i = 0, p = 0; i < n; i++, p += 4) {
       var r = d[p], g = d[p + 1], b = d[p + 2];
-      var mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
-      if (mx - mn >= 42 && (mx - mn) >= 0.2 * mx) mask[i] = 1;
+      var mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b), df = mx - mn;
+      if (df >= 42 && df >= 0.2 * mx) mask[i] = 1;
+      else if (soft && df >= 26 && df >= 0.13 * mx && !(b === mx && g - r >= 0.35 * df)) mask[i] = 1;
     }
     return mask;
   }
@@ -73,34 +77,39 @@
 
   /* 요일 칸 하나씩 위에서 아래로 훑는다: 칸 너비만큼 가로로 길게 칠해진 줄이 레슨 칸의 윗변과 아랫변이다.
    * 사진을 줄이거나 압축해 테두리가 흐려져도, 옆 칸과 붙어 보여도 이 방법은 흔들리지 않는다. */
+  function scanRange(mask, W, H, xa, xb, yTop, slotPx, k) {
+    var boxes = [], w = xb - xa + 1;
+    var edge = Math.max(3, Math.round(w * 0.14)), bands = [], cur = null, cover = new Float32Array(H);
+    for (var y = Math.max(0, Math.floor(yTop)); y < H; y++) {
+      var c = 0;
+      for (var x = xa, i = y * W + xa; x <= xb; x++, i++) c += mask[i];
+      cover[y] = c / w;
+      if (cover[y] >= 0.6) { if (cur && y - cur[1] <= 2) cur[1] = y; else { cur = [y, y]; bands.push(cur); } }
+    }
+    /* 굵게 칠해진 띠는 테두리가 아니라 바탕이다 */
+    bands = bands.filter(function (b) { return b[1] - b[0] + 1 <= Math.max(5, slotPx * 0.3); });
+    for (var bi = 0; bi + 1 < bands.length; bi++) {
+      var a = bands[bi], z = bands[bi + 1], inTop = a[1] + 1, inBot = z[0] - 1, inH = inBot - inTop + 1;
+      if (inH < slotPx * 0.55) continue;
+      var fill = 0, sides = 0;
+      for (var yy = inTop; yy <= inBot; yy++) {
+        fill += cover[yy];
+        var l = false, r = false;
+        for (var e = 0; e < edge; e++) { if (mask[yy * W + xa + e]) l = true; if (mask[yy * W + xb - e]) r = true; }
+        if (l && r) sides++;
+      }
+      if (fill > 0.4 * inH || sides < 0.7 * inH) continue;
+      boxes.push({ x0: xa, y0: a[0], x1: xb, y1: z[1], col: k });
+    }
+    return boxes;
+  }
   function scanColumns(img, mask, colX, pitch, yTop, slotPx) {
     var W = img.width, H = img.height, boxes = [];
     var first = Math.ceil((0 - colX) / pitch - 0.5), last = Math.floor((W - colX) / pitch + 0.5);
     for (var k = first; k <= last; k++) {
       var xa = Math.max(0, Math.round(colX + (k - 0.5) * pitch)), xb = Math.min(W - 1, Math.round(colX + (k + 0.5) * pitch) - 1), w = xb - xa + 1;
       if (w < pitch * 0.7) continue;
-      var edge = Math.max(3, Math.round(w * 0.14)), bands = [], cur = null, cover = new Float32Array(H);
-      for (var y = Math.max(0, Math.floor(yTop)); y < H; y++) {
-        var c = 0;
-        for (var x = xa, i = y * W + xa; x <= xb; x++, i++) c += mask[i];
-        cover[y] = c / w;
-        if (cover[y] >= 0.6) { if (cur && y - cur[1] <= 2) cur[1] = y; else { cur = [y, y]; bands.push(cur); } }
-      }
-      /* 굵게 칠해진 띠는 테두리가 아니라 바탕이다 */
-      bands = bands.filter(function (b) { return b[1] - b[0] + 1 <= Math.max(5, slotPx * 0.3); });
-      for (var bi = 0; bi + 1 < bands.length; bi++) {
-        var a = bands[bi], z = bands[bi + 1], inTop = a[1] + 1, inBot = z[0] - 1, inH = inBot - inTop + 1;
-        if (inH < slotPx * 0.55) continue;
-        var fill = 0, sides = 0;
-        for (var yy = inTop; yy <= inBot; yy++) {
-          fill += cover[yy];
-          var l = false, r = false;
-          for (var e = 0; e < edge; e++) { if (mask[yy * W + xa + e]) l = true; if (mask[yy * W + xb - e]) r = true; }
-          if (l && r) sides++;
-        }
-        if (fill > 0.4 * inH || sides < 0.7 * inH) continue;
-        boxes.push({ x0: xa, y0: a[0], x1: xb, y1: z[1], col: k });
-      }
+      boxes = boxes.concat(scanRange(mask, W, H, xa, xb, yTop, slotPx, k));
     }
     return boxes;
   }
@@ -234,6 +243,172 @@
   }
   var ymd = function (n) { return new Date(n * 86400000).toISOString().slice(0, 10); };
 
+  /* ---------- 하루 일정표: 방이 가로로 나열된 표 ---------- */
+  var TIME_RE = /^(\d{1,2})[:;.](\d{2})$/;
+  /* 방과 방 사이의 세로 줄을 찾는다: 시간 눈금 아래로 길게 이어진 회색 줄. */
+  function gridLines(img, yA, yB) {
+    var W = img.width, d = img.data, lines = [], cur = null, rows = [], x, i;
+    yA = Math.max(0, Math.floor(yA)); yB = Math.min(img.height - 1, Math.floor(yB));
+    for (i = yA; i <= yB; i += 2) rows.push(i);
+    if (rows.length < 20) return lines;
+    for (x = 0; x < W; x++) {
+      var n = 0;
+      for (i = 0; i < rows.length; i++) {
+        var p = (rows[i] * W + x) * 4, r = d[p], g = d[p + 1], b = d[p + 2];
+        var mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+        if (mx - mn < 60 && r * 299 + g * 587 + b * 114 < 200000) n++;
+      }
+      if (n >= 0.75 * rows.length) { if (cur && x - cur[1] <= 1) cur[1] = x; else { cur = [x, x]; lines.push(cur); } }
+    }
+    return lines.filter(function (l) { return l[1] - l[0] < 12; });
+  }
+  /* 시간 눈금 바로 위의 어두운 머리글 띠(방 번호가 적힌 줄)가 그림의 어디인지 찾는다. */
+  function headBand(img, axis) {
+    var W = img.width, d = img.data, yEnd = Math.min(img.height - 1, Math.round(axis.top)), y, bot = -1, top, gap = 0;
+    var dark = function (yy) {
+      var n = 0, c = 0;
+      for (var x = 0; x < W; x += 3) { var p = (yy * W + x) * 4; c++; if (d[p] * 299 + d[p + 1] * 587 + d[p + 2] * 114 < 190000) n++; }
+      return n > 0.5 * c;
+    };
+    for (y = yEnd; y >= 0 && y >= yEnd - axis.slot * 2.5; y--) if (dark(y)) { bot = y; break; }
+    if (bot < 0) return null;
+    top = bot;
+    for (y = bot - 1; y >= 0; y--) { if (dark(y)) { top = y; gap = 0; } else if (++gap > 2) break; }
+    return bot - top < 8 ? null : [top, bot];
+  }
+  /* 머리글에서 5층 방 번호를 찾는다. */
+  function headRooms(words, firstY, rooms) {
+    var out = [];
+    words.forEach(function (w) {
+      if (cy(w) > firstY) return;
+      var t = w.t.replace(/[^0-9A-Za-z|!]/g, '');
+      if (t.length !== 3 || t.replace(/[^0-9]/g, '').length < 2) return;
+      var r = roomIn(t, rooms);
+      if (r) out.push({ room: r, x: cx(w), y: cy(w) });
+    });
+    return out.sort(function (a, b) { return a.x - b.x; });
+  }
+  /* 맨 위 제목의 날짜(2026년 12월 18일 (금))를 읽는다. */
+  function titleDate(words, yMax, today) {
+    var top = words.filter(function (w) { return cy(w) < yMax; }).sort(function (a, b) { return cy(a) - cy(b); });
+    var rows = [], cur = null;
+    top.forEach(function (w) {
+      if (cur && cy(w) - cur.y <= Math.max(4, (w.y1 - w.y0) * 0.6)) cur.ws.push(w); else { cur = { y: cy(w), ws: [w] }; rows.push(cur); }
+    });
+    var texts = rows.map(function (r) { return r.ws.sort(function (a, b) { return a.x0 - b.x0; }).map(function (w) { return w.t; }).join(' '); });
+    var ty = today.split('-').map(Number), out = null, m;
+    var dayNo = function (y, mo, d) {
+      var t = Date.UTC(y, mo - 1, d), dt = new Date(t);
+      return (mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d) ? Math.round(t / 86400000) : null;
+    };
+    texts.some(function (s) {
+      m = /(20\d{2})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일/.exec(s) || /(20\d{2})\s*[.\-\/]\s*(\d{1,2})\s*[.\-\/]\s*(\d{1,2})(?!\d)/.exec(s);
+      if (!m) return false;
+      var n = dayNo(Number(m[1]), Number(m[2]), Number(m[3]));
+      if (n === null) return false;
+      out = { n: n, full: true, sure: true };
+      return true;
+    });
+    if (!out) texts.some(function (s) {
+      m = /(^|[^0-9])(\d{1,2})\s*월\s*(\d{1,2})\s*일/.exec(s);
+      if (!m) return false;
+      var best = null, now = Date.UTC(ty[0], ty[1] - 1, ty[2]) / 86400000;
+      [ty[0] - 1, ty[0], ty[0] + 1].forEach(function (y) { var n = dayNo(y, Number(m[2]), Number(m[3])); if (n !== null && (best === null || Math.abs(n - now) < Math.abs(best - now))) best = n; });
+      if (best === null) return false;
+      out = { n: best, full: false, sure: true };
+      return true;
+    });
+    var dow = null;
+    texts.some(function (s) { m = /[(\[（]\s*([일월화수목금토])\s*(요일)?\s*[)\]）]/.exec(s); if (m) dow = DOW_CHARS.indexOf(m[1]); return !!m; });
+    if (out) {
+      out.dow = new Date(out.n * 86400000).getUTCDay();
+      /* 요일 글자가 날짜와 안 맞으면 숫자 하나를 잘못 읽은 것일 수 있다 */
+      if (dow !== null && dow !== out.dow) out.sure = false;
+      return out;
+    }
+    return dow === null ? null : { n: null, full: false, sure: false, dow: dow };
+  }
+  function analyzeDay(img, words, opts, axis, mask, out, td) {
+    var rooms = opts.rooms || [], W = img.width, H = img.height, firstY = axis.top - axis.slot * 0.4, i, j;
+    out.layout = 'day'; out.loose = []; out.unsure = 0;
+    mask = colorMask(img, true);
+    var labels = headRooms(words, firstY, rooms);
+    if (!labels.length) { out.why = 'norooms'; return out; }
+    var lines = gridLines(img, axis.top, H - 1), cols = [];
+    if (lines.length >= 3) {
+      if (lines[0][0] > 8) cols.push({ xa: 0, xb: lines[0][0] - 1 });
+      for (i = 0; i + 1 < lines.length; i++) cols.push({ xa: lines[i][1] + 1, xb: lines[i + 1][0] - 1 });
+      if (lines[lines.length - 1][1] < W - 9) cols.push({ xa: lines[lines.length - 1][1] + 1, xb: W - 1 });
+      cols = cols.filter(function (c) { return c.xb - c.xa + 1 >= 12; });
+      /* 시간 눈금이 적힌 줄은 방이 아니다 */
+      words.forEach(function (w) {
+        if (!TIME_RE.test(w.t) || cy(w) < firstY) return;
+        var x = cx(w);
+        cols.forEach(function (c) { if (x >= c.xa && x <= c.xb) c.marks = (c.marks || 0) + 1; });
+      });
+      cols.forEach(function (c) { c.time = c.marks >= 2; });
+    } else {
+      /* 세로 줄이 안 보이는 사진: 레슨 칸의 너비로 방 한 줄의 너비를 어림한다 */
+      var ws = findBoxes(img, mask).map(function (b) { return b.x1 - b.x0; }), pitch = ws.length ? median(ws) * 1.12 : 0;
+      if (!(pitch > 8)) { out.why = 'noboxes'; return out; }
+      labels.forEach(function (l) { cols.push({ xa: Math.max(0, Math.round(l.x - pitch / 2)), xb: Math.min(W - 1, Math.round(l.x + pitch / 2)) }); });
+    }
+    var used = {};
+    labels.forEach(function (l) {
+      if (used[l.room]) return;
+      for (var k = 0; k < cols.length; k++) {
+        var c = cols[k];
+        if (c.time || l.x < c.xa - 2 || l.x > c.xb + 2) continue;
+        if (!c.room) { c.room = l.room; used[l.room] = true; }
+        return;
+      }
+    });
+    /* 시간 줄과 시간 줄 사이가 한 묶음이다. 묶음 안에서 번호가 이어지면 못 읽은 방 번호를 채운다 (510 ? 512 → 511). */
+    var blocks = [], cur = null;
+    cols.forEach(function (c) { if (c.time) { cur = null; return; } if (!cur) { cur = []; blocks.push(cur); } cur.push(c); });
+    blocks.forEach(function (bl) {
+      var last = -1;
+      for (i = 0; i < bl.length; i++) {
+        if (!bl[i].room) continue;
+        if (last >= 0 && i - last > 1 && Number(bl[i].room) - Number(bl[last].room) === i - last) {
+          for (j = last + 1; j < i; j++) { var guess = String(Number(bl[last].room) + j - last); if (rooms.indexOf(guess) >= 0 && !used[guess]) { bl[j].room = guess; used[guess] = true; } }
+        }
+        last = i;
+      }
+    });
+    var yTop = axis.top - axis.slot * 0.62, found = [];
+    blocks.forEach(function (bl) {
+      if (!bl.some(function (c) { return c.room; })) return;
+      bl.forEach(function (c) {
+        scanRange(mask, W, H, c.xa, c.xb, yTop, axis.slot, 0).forEach(function (b) { b.room = c.room || null; found.push(b); });
+      });
+    });
+    out.boxes = found.length;
+    var date = td && td.n !== null && td.sure ? ymd(td.n) : null, dow = td && (td.sure || td.n === null) ? td.dow : null;
+    out.dated = !!date; out.weekly = dow !== null; out.daysSure = !!date; out.needDate = !date;
+    out.readDate = td && td.n !== null ? ymd(td.n) : null;
+    var ph = [];
+    found.forEach(function (b) { ph.push(mod(-axis.at(b.y0), 30), mod(-axis.at(b.y1), 30)); });
+    var sx = 0, sy = 0;
+    ph.forEach(function (v) { sx += Math.cos(v / 30 * 2 * Math.PI); sy += Math.sin(v / 30 * 2 * Math.PI); });
+    var shift = ph.length ? mod(Math.atan2(sy, sx) / (2 * Math.PI) * 30, 30) : 0;
+    if (shift > 24) shift -= 30;
+    var seen = {};
+    found.sort(function (a, b) { return a.x0 - b.x0 || a.y0 - b.y0; }).forEach(function (b) {
+      if (!b.room) { out.unsure++; return; }
+      var t0 = axis.at(b.y0) + shift, t1 = axis.at(b.y1) + shift, s = Math.round(t0 / 30) * 30, e = Math.round(t1 / 30) * 30;
+      if (e <= s) e = s + 30;
+      if (s < 0 || e > 1440) return;
+      var key = b.room + '|' + s + '|' + e;
+      if (seen[key]) return;
+      seen[key] = true;
+      out.lessons.push({ room: b.room, start: s, end: e, sure: Math.abs(t0 - s) <= 9 && Math.abs(t1 - e) <= 9, dow: dow, date: date, needDate: !date, box: [b.x0, b.y0, b.x1, b.y1], read: true });
+    });
+    out.lessons.sort(function (a, b) { return a.room.localeCompare(b.room) || a.start - b.start; });
+    out.ok = true;
+    return out;
+  }
+
   /* 그림과 읽은 글자를 받아 레슨 목록을 낸다. 그림 좌표와 글자 좌표는 같은 크기 기준이어야 한다. */
   function analyze(img, words, opts) {
     opts = opts || {};
@@ -243,6 +418,11 @@
     var axis = timeAxis(words, W);
     if (!axis) { out.why = 'notimes'; return out; }
     var mask = colorMask(img), firstY = axis.top - axis.slot * 0.4;
+    /* 머리글에 5층 방 번호가 있거나, 날짜가 제목에 한 번만 적혀 있으면 방이 가로로 나열된 하루 일정표다 */
+    var td = titleDate(words, firstY, today), md = 0;
+    words.forEach(function (w) { if (cy(w) <= firstY && /^\d{1,2}[\/.]\d{1,2}$/.test(w.t)) md++; });
+    if (headRooms(words, firstY, rooms).length || (td && td.full && md < 2)) return analyzeDay(img, words, opts, axis, mask, out, td);
+    out.layout = 'week';
     var days = dayAxis(words, findBoxes(img, mask), W, firstY, today);
     if (!days) { out.why = 'nodays'; return out; }
     /* 첫 시간 줄의 칸도 잡히게, 눈금 글자보다 반 칸 남짓 위에서부터 훑는다 */
@@ -350,6 +530,15 @@
       return getWorker(onStep).then(function (w) { return ocr(w, big, s).then(function (ws) { words = ws; return w; }); });
     }).then(function (w) {
       var res = analyze(img, words, opts);
+      /* 주간 일정표로 또렷하게 읽힌 것이 아니면, 어두운 머리글 띠(흰 글씨로 적힌 방 번호)를 크게 키워 한 번 더 읽는다 */
+      var weekFine = res.ok && res.layout === 'week' && res.lessons.length && res.daysSure;
+      if (weekFine || opts.once) return { w: w, res: res };
+      return headWords(w, base, img, words, onStep).then(function (ws) {
+        if (ws.length) { words = words.concat(ws); res = analyze(img, words, opts); }
+        return { w: w, res: res };
+      });
+    }).then(function (st) {
+      var w = st.w, res = st.res;
       /* 방 번호를 못 찾은 칸은 그 칸만 크게 잘라 한 번 더 읽는다 */
       var todo = res.ok ? res.loose.slice(0, 60) : [], i = 0, extra = [];
       var step = function () {
@@ -380,8 +569,32 @@
       return o.res;
     });
   }
+  function headWords(w, base, img, words, onStep) {
+    var axis = timeAxis(words, img.width), band = axis && headBand(img, axis);
+    if (!band) return Promise.resolve([]);
+    var y0 = Math.max(0, band[0] - 2), bh = Math.min(img.height - 1, band[1] + 2) - y0 + 1, bw = img.width;
+    var k = Math.max(1.5, Math.min(3, 6000 / bw));
+    var c = document.createElement('canvas');
+    c.width = Math.round(bw * k); c.height = Math.round(bh * k);
+    var g = c.getContext('2d', { willReadFrequently: true });
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(base, 0, y0, bw, bh, 0, 0, c.width, c.height);
+    /* 어두운 바탕의 흰 글씨를 흰 바탕의 검은 글씨로 바꾼다 */
+    var im = g.getImageData(0, 0, c.width, c.height), d = im.data;
+    for (var p = 0; p < d.length; p += 4) {
+      var l = (d[p] * 299 + d[p + 1] * 587 + d[p + 2] * 114) / 1000, v = l >= 235 ? 0 : l <= 175 ? 255 : Math.round((235 - l) * 255 / 60);
+      d[p] = d[p + 1] = d[p + 2] = v; d[p + 3] = 255;
+    }
+    g.putImageData(im, 0, 0);
+    if (onStep) onStep('칸 다시 읽기', 0.5);
+    return w.recognize(c, {}, { text: true, tsv: true }).then(function (r) {
+      var ws = parseTsv(r && r.data && r.data.tsv);
+      ws.forEach(function (q) { q.x0 = q.x0 / k; q.x1 = q.x1 / k; q.y0 = y0 + q.y0 / k; q.y1 = y0 + q.y1 / k; q.again = true; });
+      return ws;
+    }).catch(function () { return []; });
+  }
   function done() { var w = worker; worker = null; if (w && w.terminate) return w.terminate().catch(function () {}); return Promise.resolve(); }
 
-  var api = { analyze: analyze, findBoxes: findBoxes, parseTsv: parseTsv, readFile: readFile, done: done, TESS_URL: TESS_URL };
+  var api = { analyze: analyze, findBoxes: findBoxes, gridLines: gridLines, headBand: headBand, timeAxisOf: timeAxis, parseTsv: parseTsv, readFile: readFile, done: done, TESS_URL: TESS_URL };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ELMU_PHOTO = api;
 })(typeof window !== 'undefined' ? window : globalThis);
