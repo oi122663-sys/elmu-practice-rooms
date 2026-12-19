@@ -11,6 +11,8 @@
  *   names/{날짜}/{방}/{HHMM}      예약 첫 칸에만 { u, name, note }
  *   day/{날짜}/{uid}             그 학생이 그 날짜에 넣은 신청 하나 { b: 예약 번호, r: 방, s, e }.
  *                                하루 한 번과 최대 시간은 화면뿐 아니라 데이터베이스 규칙이 이 기록으로 지킨다.
+ *   asks/{uid}/{날짜}            학생이 날짜만 신청한 것 { at }. 운영자가 방과 시간을 정하는 방식(settings.assign)에서 쓴다.
+ *                                관리자가 방과 시간을 정하면 그 학생 이름으로 확정된 예약이 slots 에 들어가고 이 기록은 지워진다.
  *   lessons/w/{요일}/{방}/{HHMM}  매주 그 요일의 레슨 시간 (true). 요일은 0(일)~6(토)
  *   lessons/d/{날짜}/{방}/{HHMM}  그 날만의 레슨 시간 (true). 방과 시간만 적고 이름은 넣지 않는다.
  * 30분 한 칸이 노드 하나라서, 이미 있는 칸에는 규칙이 쓰기를 막는다.
@@ -111,6 +113,20 @@
       (g[room] || []).forEach(function (b) { if (!found && b.u === uid) found = { room: room, s: b.s, e: b.e, p: b.p }; });
     });
     return found;
+  }
+  /* asks 를 [{ u, d, at }] 로 편다. uid 를 주면 그 학생 것만 담긴 덩어리({ 날짜: { at } })로 본다. */
+  function askList(tree, uid) {
+    var out = [];
+    if (!tree || typeof tree !== 'object') return out;
+    var add = function (u, days) {
+      if (!days || typeof days !== 'object') return;
+      Object.keys(days).forEach(function (d) {
+        if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d) && days[d]) out.push({ u: u, d: d, at: Number(days[d].at) || 0 });
+      });
+    };
+    if (uid) add(uid, tree); else Object.keys(tree).forEach(function (u) { add(u, tree[u]); });
+    out.sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : a.at - b.at; });
+    return out;
   }
   /* slots 를 날짜째로 받은 덩어리를 { 날짜: { 방: [예약] } } 로 묶는다 */
   /* 레슨 시간표를 { w: { 요일: { 방: [시작 분, ...] } }, d: { 날짜: { 방: [...] } } } 로 고른다. 모양이 다른 것은 버린다. */
@@ -319,6 +335,68 @@
           throw (e2 && e2.code === 'slow') ? e2 : err('failed');
         });
       },
+      /* ---- 날짜만 신청하고, 방과 시간은 관리자가 정하는 방식 ---- */
+      /* 관리자는 모든 신청을, 학생은 자기 신청만 듣는다. 막히면 null 을 준다. */
+      watchAsks: function (cb) {
+        if (!st.uid) { cb([]); return function () {}; }
+        var mine = !st.isAdmin, uid = st.uid;
+        return fb.onValue(fb.ref(db, mine ? 'asks/' + uid : 'asks'), function (s) { cb(askList(s.val(), mine ? uid : null)); }, function () { cb(null); });
+      },
+      /* 학생: 그 날짜에 연습실을 쓰고 싶다고 신청한다. 날짜마다 하나뿐이고, 이미 배정된 날에는 넣지 못한다 (규칙도 막는다). */
+      ask: function (date) {
+        if (!st.uid) return Promise.reject(err('noauth'));
+        if (!st.live) return Promise.reject(err('offline'));
+        var uid = st.uid;
+        return withTimeout(fb.get(fb.ref(db, 'day/' + date + '/' + uid)), 12000).then(function (snap) {
+          if (snap.val()) throw err('daily');
+        }, function (e0) { throw (e0 && e0.code === 'slow') ? e0 : err('failed'); }).then(function () {
+          return withTimeout(fb.set(fb.ref(db, 'asks/' + uid + '/' + date), { at: fb.serverTimestamp() }), 12000);
+        }).then(function () { ping({ k: 'ask', to: 'admin', d: date }); }, function (e2) {
+          if (e2 && (e2.code === 'daily' || e2.code === 'slow' || e2.code === 'failed')) throw e2;
+          if (!denied(e2)) throw err('failed');
+          return fb.get(fb.ref(db, 'asks/' + uid + '/' + date)).then(function (snap) { throw err(snap.val() ? 'asked' : 'denied'); },
+            function () { throw err('denied'); });
+        });
+      },
+      /* 학생: 아직 배정되지 않은 자기 신청을 거둔다 */
+      unask: function (date) {
+        if (!st.uid) return Promise.reject(err('noauth'));
+        if (!st.live) return Promise.reject(err('offline'));
+        return withTimeout(fb.set(fb.ref(db, 'asks/' + st.uid + '/' + date), null), 12000).then(function () {
+          ping({ k: 'unask', to: 'admin', d: date });
+        }, function (e2) { if (denied(e2)) throw err('denied'); throw (e2 && e2.code === 'slow') ? e2 : err('failed'); });
+      },
+      /* 관리자: 날짜 신청을 거절한다 */
+      deny: function (uid, date) {
+        if (!st.uid) return Promise.reject(err('noauth'));
+        if (!st.live) return Promise.reject(err('offline'));
+        return withTimeout(fb.set(fb.ref(db, 'asks/' + uid + '/' + date), null), 12000).then(function () {
+          ping({ k: 'deny', to: uid, d: date });
+        }, function (e2) { if (denied(e2)) throw err('denied'); throw (e2 && e2.code === 'slow') ? e2 : err('failed'); });
+      },
+      /* 관리자: 날짜 신청에 방과 시간을 정해 준다. 그 학생의 확정된 예약, 이름, 그 날짜의 기록을 넣고 신청을 지운다.
+       * 한 묶음으로 들어가므로 한 칸이라도 겹치면 아무것도 들어가지 않는다. 그 사이 학생이 신청을 거뒀으면 'gone'. */
+      assign: function (uid, date, room, s, e, name) {
+        if (!st.uid) return Promise.reject(err('noauth'));
+        if (!st.live) return Promise.reject(err('offline'));
+        var keys = slotKeys(s, e), id = newId(), upd = {};
+        keys.forEach(function (k) { upd['slots/' + date + '/' + room + '/' + k] = { b: id, u: uid, s: s, e: e }; });
+        upd['names/' + date + '/' + room + '/' + keys[0]] = { u: uid, name: name, note: '' };
+        upd['day/' + date + '/' + uid] = { b: id, r: room, s: s, e: e };
+        upd['asks/' + uid + '/' + date] = null;
+        return withTimeout(fb.get(fb.ref(db, 'asks/' + uid + '/' + date)), 12000).then(function (snap) {
+          if (!snap.val()) throw err('gone');
+        }, function (e0) { throw (e0 && e0.code === 'slow') ? e0 : err('failed'); }).then(function () {
+          return withTimeout(fb.update(fb.ref(db), upd), 12000);
+        }).then(function () { ping({ k: 'ok', to: uid, d: date, r: room, s: s, e: e }); return id; }, function (e2) {
+          if (e2 && (e2.code === 'gone' || e2.code === 'slow' || e2.code === 'failed')) throw e2;
+          if (!denied(e2)) throw err('failed');
+          return fb.get(fb.ref(db, 'slots/' + date + '/' + room)).then(function (snap) {
+            var tree = {}; tree[room] = snap.val();
+            throw err(overlaps(groupDay(tree)[room], s, e) ? 'taken' : 'denied');
+          }, function () { throw err('denied'); });
+        });
+      },
       /* 오늘부터의 예약을 날짜째로 듣는다. 관리자와 가입한 학생만 읽힌다. 막히면 null을 준다. */
       watchFrom: function (fromDate, cb) {
         var q = fb.query(fb.ref(db, 'slots'), fb.orderByKey(), fb.startAt(fromDate));
@@ -491,7 +569,11 @@
     var people = { 'demo-me': { id: 'preview', name: '미리 보기 학생', at: 0, ok: true }, 'demo-other': { id: 'sample01', name: '예시 학생 가', at: 0, ok: true },
       'demo-wait': { id: 'sample02', name: '예시 학생 바', at: 0 } };
     var userSubs = [];
-    var subs = [], settings = null, days = {}, names = {};
+    /* 시험에서는 처음 설정을 미리 정해 둘 수 있다 (ELMU_DEMO_SETTINGS) */
+    var seed = root.ELMU_DEMO_SETTINGS && typeof root.ELMU_DEMO_SETTINGS === 'object' ? root.ELMU_DEMO_SETTINGS : null;
+    var subs = [], settings = seed ? Object.assign({}, seed) : null, days = {}, names = {};
+    var asks = {}, askSubs = [];
+    function askOut(w) { return w.admin ? askList(asks, null) : askList(asks[st.uid] || {}, st.uid); }
     var setSubs = [], daySubs = [], nameSubs = [], fromSubs = [], nameFromSubs = [];
     var lessons = {}, lessonSubs = [];
     function fromTree(src, fromDate) {
@@ -508,6 +590,7 @@
       lessonSubs.forEach(function (f) { f(lessonTree(lessons)); });
       fromSubs.forEach(function (w) { w.cb(groupDays(fromTree(days, w.date))); });
       nameFromSubs.forEach(function (w) { w.cb(fromTree(names, w.date)); });
+      askSubs.forEach(function (w) { w.cb(askOut(w)); });
     }
     function put(date, room, s, e, uid, name, note, pend) {
       var id = newId(), keys = slotKeys(s, e);
@@ -527,7 +610,9 @@
     put(todayDate, 'g03', base + 60, base + 120, 'demo-other', '예시 학생 나', '예시 예약');
     put(todayDate, 'p02', base, base + 90, 'demo-other', '예시 학생 다', '예시 예약');
     put(todayDate, 'p07', base - 30, base + 30, 'demo-other', '예시 학생 라', '예시 예약');
-    put(todayDate, 'p10', base + 120, base + 180, 'demo-other', '예시 학생 마', '예시 신청', true);
+    /* 방과 시간을 관리자가 정하는 방식에서는 날짜만 신청한 예시를, 학생이 고르는 방식에서는 시간까지 고른 예시를 둔다 */
+    if (seed && seed.assign === false) put(todayDate, 'p10', base + 120, base + 180, 'demo-other', '예시 학생 마', '예시 신청', true);
+    else asks['demo-other'] = (function () { var o = {}; o[todayDate] = { at: 1 }; return o; })();
 
     function later(fn) { return new Promise(function (resolve, reject) { setTimeout(function () { try { resolve(fn()); } catch (e) { reject(e); } }, 120); }); }
     return {
@@ -542,9 +627,35 @@
           var tree = {}; tree[room] = (days[date] || {})[room];
           if (overlaps(groupDay(tree)[room], s, e)) throw err('taken');
           if (!st.isAdmin && settings && settings.studentBooking === false) throw err('denied');
+          if (!st.isAdmin && !(settings && settings.assign === false)) throw err('denied');
           if (!st.isAdmin && ownOnDay(days[date], st.uid)) throw err('daily');
           /* 미리 보기에서 관리자가 넣은 예약은 학생 본인의 것이 아니다 */
           var id = put(date, room, s, e, st.isAdmin ? 'demo-admin' : st.uid, name, note, !st.isAdmin); fire(); return id;
+        });
+      },
+      watchAsks: function (cb) {
+        var w = { cb: cb, admin: st.isAdmin }; askSubs.push(w); cb(askOut(w));
+        return function () { askSubs = askSubs.filter(function (x) { return x !== w; }); };
+      },
+      ask: function (date) {
+        return later(function () {
+          if (st.isAdmin || (settings && (settings.studentBooking === false || settings.assign === false))) throw err('denied');
+          if (ownOnDay(days[date], st.uid)) throw err('daily');
+          asks[st.uid] = asks[st.uid] || {};
+          if (asks[st.uid][date]) throw err('asked');
+          asks[st.uid][date] = { at: Date.now() }; fire();
+        });
+      },
+      peekAsks: function (admin) { return askOut({ admin: !!admin }); },
+      unask: function (date) { return later(function () { if (asks[st.uid]) delete asks[st.uid][date]; fire(); }); },
+      deny: function (uid, date) { return later(function () { if (!st.isAdmin) throw err('denied'); if (asks[uid]) delete asks[uid][date]; fire(); }); },
+      assign: function (uid, date, room, s, e, name) {
+        return later(function () {
+          if (!st.isAdmin) throw err('denied');
+          if (!asks[uid] || !asks[uid][date]) throw err('gone');
+          var tree = {}; tree[room] = (days[date] || {})[room];
+          if (overlaps(groupDay(tree)[room], s, e)) throw err('taken');
+          var id = put(date, room, s, e, uid, name, '', false); delete asks[uid][date]; fire(); return id;
         });
       },
       cancel: function (date, room, booking) {
@@ -590,7 +701,7 @@
 
   var api = {
     STEP: STEP, ROOM_IDS: ROOM_IDS, hhmm: hhmm, toMin: toMin, slotKeys: slotKeys,
-    groupDay: groupDay, groupDays: groupDays, lessonTree: lessonTree, overlaps: overlaps, ownOnDay: ownOnDay, normId: normId, validId: validId, userList: userList,
+    groupDay: groupDay, groupDays: groupDays, lessonTree: lessonTree, overlaps: overlaps, ownOnDay: ownOnDay, askList: askList, normId: normId, validId: validId, userList: userList,
     makeFirebaseStore: makeFirebaseStore, makeDemoStore: makeDemoStore
   };
   root.ElmuStore = api;
