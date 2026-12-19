@@ -5,7 +5,7 @@
  *  rulesTest    : 가짜 학생 하나로 화면을 건너뛴 요청을 보내 보고, 끝나면 시험한 것을 모두 지운다.
  */
 var RULES_URL = 'https://oi122663-sys.github.io/elmu-practice-rooms/database.rules.json';
-var RULES_SHA = 'a2f767acc7c8de2576e943e1a9161932e208f52c55a3590d573ec8c5a4a6b1a1';
+var RULES_SHA = '51d5288035cba5042250ecc32ee4e5749284e49774f4d54216c5a9db521e2a62';
 var T_UID = 'RULETEST1', T_OTHER = 'RULETEST2', T_NAME = '규칙 시험', T_DATE = '2027-11-30';
 
 function rulesFile_() {
@@ -74,19 +74,66 @@ function rulesTest() {
   var probe = rreq_('get', '/users.json?shallow=true', null, { uid: 'RULETEST0' });
   if (probe.code !== 401 && probe.code !== 403) { console.log('멈춤: 가짜 사람으로 보낸 요청이 규칙을 거치지 않음 (' + probe.code + '). 아무것도 쓰지 않음'); return false; }
   // 1. 시험 자리가 비어 있는지 확인한다.
-  var busy = ['/users/' + T_UID, '/slots/' + D, '/names/' + D, '/day/' + D].filter(function (p) { return rreq_('get', p + '.json').text !== 'null'; });
+  var busy = ['/users/' + T_UID, '/slots/' + D, '/names/' + D, '/day/' + D, '/asks/' + T_UID, '/asks/' + T_OTHER].filter(function (p) { return rreq_('get', p + '.json').text !== 'null'; });
   if (busy.length) { console.log('멈춤: 시험할 자리에 이미 무언가 있음 ' + busy.join(', ') + '. 아무것도 쓰지 않음'); return false; }
   var st = rreq_('get', '/settings.json').json || {};
   var open = num(st.open, 540), close = num(st.close, 1320), lim = st.max === 0 ? 1440 : num(st.max, 120);
   console.log('운영 설정: ' + hm_(open) + '~' + hm_(close) + ', 한 번에 최대 ' + lim + '분, 학생 신청 ' + (st.studentBooking === false ? '꺼짐' : '켜짐'));
   if (st.studentBooking === false || lim < 60 || close - open < 240) { console.log('멈춤: 지금 설정으로는 이 시험을 돌릴 수 없음. 아무것도 쓰지 않음'); return false; }
   var s = open, k0 = hhmm_(s);
+  var assignWay = st.assign !== false;
+  console.log('신청 방식: ' + (assignWay ? '학생은 날짜만 신청하고 관리자가 방과 시간을 정함' : '학생이 방과 시간을 골라 신청함'));
 
   try {
     // 2. 승인된 가짜 학생 하나와, 다른 학생의 신청 한 칸을 관리자 권한으로 만든다.
     rreq_('put', '/users/' + T_UID + '.json', J({ id: 'ruletest1', name: T_NAME, at: Date.now() - 1000, ok: true }));
     rreq_('put', '/slots/' + D + '/p03/' + k0 + '.json', J({ b: 'RTX', u: T_OTHER, s: s, e: s + 30, p: true }));
 
+    if (assignWay) {
+      // 3가. 학생은 날짜만 신청하고 관리자가 방과 시간을 정하는 방식에서, 화면을 건너뛴 요청들.
+      var adminUid = Object.keys(rreq_('get', '/admins.json?shallow=true').json || {})[0];
+      var boss = adminUid ? { uid: adminUid, token: { email: 'admin@example.invalid', firebase: { sign_in_provider: 'password' } } } : null;
+      var askPath = '/asks/' + T_UID + '/' + D + '.json', D2 = '2027-11-29';
+      var pickTry = cells('p01', s, s + 60, 'RT1');
+      pickTry['names/' + D + '/p01/' + k0] = { u: T_UID, name: T_NAME, note: '' };
+      withDay(pickTry, 'p01', s, s + 60, 'RT1');
+      t('방과 시간까지 골라 신청하기', 'no', rreq_('patch', '/.json', J(pickTry), me));
+      t('날짜만 신청', 'yes', rreq_('put', askPath, J({ at: Date.now() - 1000 }), me));
+      t('같은 날짜 두 번 신청', 'no', rreq_('put', askPath, J({ at: Date.now() - 500 }), me));
+      t('다른 학생 이름으로 날짜 신청', 'no', rreq_('put', '/asks/' + T_OTHER + '/' + D + '.json', J({ at: Date.now() - 1000 }), me));
+      t('날짜 신청에 다른 내용 덧붙이기', 'no', rreq_('put', '/asks/' + T_UID + '/' + D2 + '.json', J({ at: Date.now() - 1000, note: 'x' }), me));
+      t('모든 학생의 날짜 신청 보기', 'no', rreq_('get', '/asks.json?shallow=true', null, me));
+      t('자기 날짜 신청 보기', 'yes', rreq_('get', '/asks/' + T_UID + '.json', null, me));
+      var give = cells('p01', s, s + 60, 'RT5', true);
+      give['names/' + D + '/p01/' + k0] = { u: T_UID, name: T_NAME, note: '' };
+      withDay(give, 'p01', s, s + 60, 'RT5');
+      give['asks/' + T_UID + '/' + D] = null;
+      t('스스로 방과 시간 배정하기', 'no', rreq_('patch', '/.json', J(give), me));
+      if (boss) {
+        t('관리자가 기록 없이 학생 이름으로 예약 넣기', 'no', rreq_('put', '/slots/' + D + '/p02/' + k0 + '.json', J({ b: 'RT6', u: T_UID, s: s, e: s + 30 }), boss));
+        t('관리자가 방과 시간 배정', 'yes', rreq_('patch', '/.json', J(give), boss));
+      } else {
+        rreq_('patch', '/.json', J(give));
+        lines.push('건너뜀 관리자 배정: 관리자 계정을 찾지 못해 관리자 권한으로 넣음');
+      }
+      t('배정된 날짜에 다시 신청', 'no', rreq_('put', askPath, J({ at: Date.now() - 1000 }), me));
+      t('배정된 예약 일부만 취소', 'no', rreq_('delete', '/slots/' + D + '/p01/' + k0 + '.json', null, me));
+      var back = nulls(give);
+      delete back['asks/' + T_UID + '/' + D];
+      t('배정된 예약 전체 취소', 'yes', rreq_('patch', '/.json', J(back), me));
+      t('취소 뒤 다시 날짜 신청', 'yes', rreq_('put', askPath, J({ at: Date.now() - 1000 }), me));
+      t('날짜 신청 거두기', 'yes', rreq_('delete', askPath, null, me));
+      rreq_('put', '/asks/' + T_OTHER + '/' + D + '.json', J({ at: Date.now() - 1000 }));
+      t('다른 학생 날짜 신청 지우기', 'no', rreq_('delete', '/asks/' + T_OTHER + '/' + D + '.json', null, me));
+      if (boss) t('관리자가 날짜 신청 거절', 'yes', rreq_('delete', '/asks/' + T_OTHER + '/' + D + '.json', null, boss));
+      t('다른 학생 신청 지우기', 'no', rreq_('delete', '/slots/' + D + '/p03/' + k0 + '.json', null, me));
+      t('관리자 되기', 'no', rreq_('put', '/admins/' + T_UID + '.json', 'true', me));
+      var setTry2 = rreq_('put', '/settings/assign.json', 'false', me);
+      t('신청 방식 바꾸기', 'no', setTry2);
+      if (setTry2.code === 200) rreq_('put', '/settings/assign.json', J(st.assign === undefined ? null : st.assign));
+      t('레슨 시간표 바꾸기', 'no', rreq_('put', '/lessons/d/' + D + '/p01/' + k0 + '.json', 'true', me));
+      t('학생 목록 보기', 'no', rreq_('get', '/users.json?shallow=true', null, me));
+    } else {
     // 3. 화면을 건너뛴 요청들.
     t('칸 하나만 몰래 넣기', 'no', rreq_('put', '/slots/' + D + '/p01/' + k0 + '.json', J({ b: 'RT0', u: T_UID, s: s, e: s + 30, p: true }), me));
     if (s + lim + 30 <= close) t('정해진 시간보다 30분 긴 신청', 'no', rreq_('patch', '/.json', J(withDay(cells('p01', s, s + lim + 30, 'RT0'), 'p01', s, s + lim + 30, 'RT0')), me));
@@ -118,11 +165,14 @@ function rulesTest() {
     var again = withDay(cells('p02', s + 120, s + 180, 'RT3'), 'p02', s + 120, s + 180, 'RT3');
     t('취소 뒤 다시 신청', 'yes', rreq_('patch', '/.json', J(again), me));
     t('다시 전체 취소', 'yes', rreq_('patch', '/.json', J(nulls(again)), me));
+    }
   } finally {
     // 4. 시험으로 만든 것만 골라 지운다.
     var gone = {};
     gone['users/' + T_UID] = null;
     gone['admins/' + T_UID] = null;
+    gone['asks/' + T_UID] = null;
+    gone['asks/' + T_OTHER] = null;
     gone['lessons/d/' + D + '/p01/' + k0] = null;
     var mine = function (u) { return u === T_UID || u === T_OTHER; };
     var sl = rreq_('get', '/slots/' + D + '.json').json || {};
@@ -132,7 +182,7 @@ function rulesTest() {
     var dy = rreq_('get', '/day/' + D + '.json').json || {};
     Object.keys(dy).forEach(function (u) { if (mine(u)) gone['day/' + D + '/' + u] = null; });
     var clr = rreq_('patch', '/.json', J(gone));
-    var left = ['/users/' + T_UID, '/slots/' + D, '/names/' + D, '/day/' + D, '/admins/' + T_UID].filter(function (p) { return rreq_('get', p + '.json').text !== 'null'; });
+    var left = ['/users/' + T_UID, '/slots/' + D, '/names/' + D, '/day/' + D, '/admins/' + T_UID, '/asks/' + T_UID, '/asks/' + T_OTHER].filter(function (p) { return rreq_('get', p + '.json').text !== 'null'; });
     console.log('시험한 것 지우기: ' + clr.code + ', ' + Object.keys(gone).length + '곳, 남은 것 ' + (left.length ? left.join(', ') : '없음'));
     lines.forEach(function (l) { console.log(l); });
   }

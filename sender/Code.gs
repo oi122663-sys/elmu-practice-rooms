@@ -1,4 +1,4 @@
-/**
+/*
  * 엘뮤 알림 보내기
  * 연습실 예약 앱(엘뮤 뮤직)이 남긴 "알릴 일"을 확인해서,
  * 앱을 닫아 둔 휴대폰에도 알림을 보내는 프로그램입니다.
@@ -214,6 +214,20 @@ function build_(ev, ctx) {
   if (k === 'joinok') {
     if (!fromAdmin || !RE_UID.test(String(ev.to))) return null;
     return { to: ev.to, tag: 'elmu-ok', title: '가입이 승인됐어요', body: '이제 연습실을 신청할 수 있어요.' };
+  }
+  // 날짜만 신청하는 방식: 학생은 날짜만 신청하고, 방과 시간은 관리자가 정한다
+  if (k === 'ask' || k === 'unask') {
+    if (ev.to !== 'admin' || fromAdmin || !RE_DATE.test(String(ev.d)) || !RE_UID.test(String(ev.u))) return null;
+    var ask = db_('get', '/asks/' + ev.u + '/' + ev.d + '.json').json;
+    if (k === 'ask' && !ask) return null;                           // 실제로 기다리는 신청이 있어야 한다
+    if (k === 'unask' && (ask || db_('get', '/day/' + ev.d + '/' + ev.u + '.json').json)) return null;  // 거둔 것이어야 한다 (배정된 것은 아니다)
+    var asker = userOf_(ctx, ev.u), askName = asker && asker.name ? clean_(asker.name) + ' · ' : '';
+    if (k === 'ask') return { to: 'admin', tag: 'elmu-a' + ev.u + ev.d, title: '새 연습실 신청', body: askName + dateLabel_(ev.d) + ' · 방과 시간을 정해 주세요.' };
+    return { to: 'admin', tag: 'elmu-a' + ev.u + ev.d, title: '신청이 취소됐어요', body: askName + dateLabel_(ev.d) };
+  }
+  if (k === 'deny') {
+    if (!fromAdmin || !RE_UID.test(String(ev.to)) || !RE_DATE.test(String(ev.d))) return null;
+    return { to: ev.to, tag: 'elmu-d' + ev.d, title: '신청이 승인되지 않았어요', body: dateLabel_(ev.d) + ' 신청이 거절됐어요. 다른 날짜로 다시 신청할 수 있어요.' };
   }
   // 아래는 모두 연습실 시간에 대한 알림
   if (!RE_DATE.test(String(ev.d)) || !RE_ROOM.test(String(ev.r))) return null;
