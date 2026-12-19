@@ -583,7 +583,7 @@
     var axis = timeAxis(words, img.width), band = axis && headBand(img, axis);
     if (!band) return Promise.resolve([]);
     var y0 = Math.max(0, band[0] - 2), bh = Math.min(img.height - 1, band[1] + 2) - y0 + 1, bw = img.width;
-    var k = Math.max(1.5, Math.min(5, 6000 / bw));
+    var k = Math.max(1.5, Math.min(3, 6000 / bw));
     var c = document.createElement('canvas');
     c.width = Math.round(bw * k); c.height = Math.round(bh * k);
     var g = c.getContext('2d', { willReadFrequently: true });

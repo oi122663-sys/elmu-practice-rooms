@@ -1057,6 +1057,7 @@ async function photoPicked(files) {
   const lost = PH.unsure ? ' 방 번호를 읽지 못한 줄의 레슨 ' + PH.unsure + '칸은 넣지 못했어요.' : '';
   if (!read) setMsg('#lp-msg', (PHOTO_WHY[why] || '사진을 읽지 못했어요.') + ' 표로 된 주간 일정표나 하루 일정표 사진인지 확인해 주세요. 아래 표에서 직접 넣을 수도 있어요.', 'err');
   else if (PH.needDate && !PH.pickDate) setMsg('#lp-msg', '사진에서 날짜를 읽지 못했어요. 아래에서 넣을 날짜를 골라 주세요.' + lost, failed || PH.unsure ? 'err' : '');
+  else if (!PH.items.length && PH.unsure) setMsg('#lp-msg', '사진이 작거나 흐려서 방 번호를 읽지 못했어요. 레슨 ' + PH.unsure + '칸을 넣지 못했어요. 더 크고 또렷한 원본 사진으로 다시 골라 주세요. 아래 표에서 직접 넣을 수도 있어요.', 'err');
   else if (!PH.items.length) setMsg('#lp-msg', '사진은 읽었지만 5층 방(501호~517호) 레슨은 없었어요.' + (PH.skipped ? ' 5층 방 번호가 없는 레슨 ' + PH.skipped + '칸은 뺐어요.' : ''), failed ? 'err' : '');
   else setMsg('#lp-msg', '5층 방 레슨 ' + PH.items.length + '건을 읽었어요. 맞는지 보고 「고른 레슨 넣기」를 눌러 주세요.' + (PH.needDate ? ' 날짜를 확실히 읽지 못했으니 아래 날짜가 맞는지 봐 주세요.' : '') + lost + (failed ? ' 사진 ' + failed + '장은 읽지 못했어요.' : ''), failed || PH.unsure ? 'err' : 'ok');
   paintPhoto();

@@ -631,7 +631,7 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
     </div>
     <section class="card" id="lp-card">
       <h3>일정표 사진으로 넣기</h3>
-      <p class="hint">주간 일정표 사진을 고르면 5층 방(501호~517호)의 레슨 시간을 읽어 드려요. 여러 장을 한 번에 골라도 돼요. 사진은 이 기기 안에서만 읽고 어디에도 올리지 않아요.</p>
+      <p class="hint">주간 일정표나 하루 일정표 사진을 고르면 5층 방(501호~517호)의 레슨 시간을 읽어 드려요. 여러 장을 한 번에 골라도 돼요. 사진은 이 기기 안에서만 읽고 어디에도 올리지 않아요.</p>
       <div class="acts-row">
         <button class="btn primary" id="lp-pick" type="button">사진 고르기</button>
         <input id="lp-file" type="file" accept="image/*" multiple hidden>
@@ -642,6 +642,7 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
           <button type="button" id="lp-dated" aria-pressed="true">사진의 날짜에만</button>
           <button type="button" id="lp-weekly" aria-pressed="false">매주 그 요일마다</button>
         </div>
+        <div class="field" id="lp-datewrap" hidden><label for="lp-date">넣을 날짜</label><input id="lp-date" type="date"></div>
         <ul class="blist" id="lp-list"></ul>
         <p class="hint" id="lp-note"></p>
         <div class="acts-row">
@@ -710,8 +711,8 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
 </div>
 
 <script src="config.js"></script>
-<script src="store.js?v=21"></script>
-<script src="admin-page.js?v=21"></script>
-<script src="app.js?v=21"></script>
+<script src="store.js?v=22"></script>
+<script src="admin-page.js?v=22"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>

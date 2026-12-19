@@ -1,32 +1,4 @@
 <!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
-<title>사진 읽기 시험</title></head>
-<body>
-<p>일정표 사진 읽기 시험 화면이에요. 사진은 이 기기 안에서만 읽고 어디에도 올리지 않아요.</p>
-<button id="pick" type="button">사진 고르기</button><input type="file" id="f" accept="image/*" hidden>
-<pre id="out" style="white-space: pre-wrap"></pre>
-<script src="lesson-photo.js?v=22t2"></script>
-<script>
-(function () {
-  var rooms = []; for (var i = 501; i <= 517; i++) rooms.push(String(i));
-  var out = document.getElementById('out'), f = document.getElementById('f');
-  var hm = function (t) { return ('0' + Math.floor(t / 60)).slice(-2) + ':' + ('0' + t % 60).slice(-2); };
-  var mask = function (t) { return String(t).replace(/[가-힣A-Za-z]/g, function (c) { return '년월일금토화수목'.indexOf(c) >= 0 ? c : '*'; }); };
-  document.getElementById('pick').onclick = function () { f.click(); };
-  f.onchange = function () {
-    var file = f.files[0]; if (!file) return;
-    var today = (location.search.match(/today=(\d{4}-\d{2}-\d{2})/) || [])[1] || '2026-12-18', t0 = Date.now();
-    out.textContent = 'reading';
-    window.ELMU_PHOTO.readFile(file, { rooms: rooms, today: today, debug: true }, function (s, p) { out.textContent = 'step ' + s + ' ' + Math.round(p * 100); }).then(function (res) {
-      var ws = res.words || [], H = (res.size && (res.size.h || res.size[1])) || 0;
-      var top = ws.filter(function (w) { return H && w.y1 < H * 0.09 && /\d/.test(w.t); }).map(function (w) { return mask(w.t) + '@' + Math.round(w.x0) + ',' + Math.round(w.y0) + (w.again ? '+' : ''); });
-      var times = ws.filter(function (w) { return /^\d{1,2}[:.]\d{2}$/.test(w.t); }).length;
-      out.textContent = 'DONE ' + Math.round((Date.now() - t0) / 1000) + 's ' + JSON.stringify({ ok: res.ok, why: res.why, layout: res.layout, size: res.size, boxes: res.boxes, noRoom: res.noRoom, unsure: res.unsure, dated: res.dated, needDate: res.needDate, readDate: res.readDate, words: ws.length, times: times }) +
-        '\nLESSONS ' + (res.lessons || []).map(function (l) { return l.room + ' ' + (l.date || 'dow' + l.dow) + ' ' + hm(l.start) + '-' + hm(l.end) + (l.sure ? '' : '?'); }).join(' | ') +
-        '\nTOP ' + top.join(' ');
-      return window.ELMU_PHOTO.done();
-    }).catch(function (e) { out.textContent = 'ERR ' + (e && e.message); });
-  };
-})();
-</script>
-</body></html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0; url=./">
+<title>엘뮤 뮤직 연습실 예약 · 디자인 미리 보기</title></head>
+<body><p><a href="./">미리 보기로 가기</a></p></body></html>

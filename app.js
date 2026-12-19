@@ -6,7 +6,7 @@
 
 const Store = window.ElmuStore;
 const FIREBASE_VERSION = '13.4.0';
-const APP_VER = '21';
+const APP_VER = '22';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 고정 자료: 배치도에서 옮긴 방 (단위 cm) ---------- */
@@ -944,12 +944,14 @@ async function saveLessons(roomId, start, end, on) {
 /* ---------- 일정표 사진으로 레슨 넣기 (관리자) ----------
  * 일정표 사진을 고르면 lesson-photo.js 가 이 기기 안에서 사진을 읽어 5층 방의 레슨 시간을 찾아 준다.
  * 읽은 것을 먼저 보여 주고, 관리자가 "고른 레슨 넣기"를 눌러야 저장한다. 저장하는 것은 방과 날짜(요일), 시간뿐이다. */
-const PH = { busy: false, raw: [], items: [], mode: 'd', dated: false, skipped: 0 };
+const PH = { busy: false, raw: [], items: [], mode: 'd', dated: false, skipped: 0, unsure: 0, needDate: false, pickDate: '' };
 const photoDebug = () => { try { return /[?&]photodebug=1/.test(location.search); } catch (e) { return false; } };
 const PHOTO_WHY = {
   noboxes: '사진에서 색 테두리가 있는 레슨 칸을 찾지 못했어요.',
   notimes: '사진 왼쪽의 시간 눈금을 읽지 못했어요.',
   nodays: '사진 위쪽의 날짜나 요일을 읽지 못했어요.',
+  norooms: '사진 위쪽의 방 번호를 읽지 못했어요.',
+  manydates: '날짜를 읽지 못한 사진이 여러 장이에요. 그런 사진은 한 장씩 골라 주세요.',
   badimage: '사진 파일을 열지 못했어요.',
   notess: '글자 읽는 기능을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.'
 };
@@ -969,20 +971,26 @@ function photoBuild() {
   for (const l of PH.raw) {
     const r = ROOM_BY_NO[l.room];
     const start = Math.max(l.start, c.open), end = Math.min(l.end, c.close);
-    if (!r || !(start < end) || (PH.mode === 'd' && !l.date)) continue;
-    const key = (PH.mode === 'w' ? l.dow : l.date) + '|' + r.id + '|' + start + '|' + end;
+    /* 하루 일정표에서 날짜를 못 읽었으면 관리자가 고른 날짜를 쓴다 */
+    const date = l.date || (l.needDate && PH.pickDate) || null;
+    const dow = l.dow != null ? l.dow : (date ? dowOf(date) : null);
+    if (!r || !(start < end) || (PH.mode === 'd' && !date) || (PH.mode === 'w' && dow == null)) continue;
+    const key = (PH.mode === 'w' ? dow : date) + '|' + r.id + '|' + start + '|' + end;
     if (seen[key]) continue;
     seen[key] = true;
-    const past = PH.mode === 'd' && l.date < today;
-    out.push({ roomId: r.id, room: r.name, start, end, dow: l.dow, date: l.date, sure: !!l.sure, past, on: !!l.sure && !past });
+    const past = PH.mode === 'd' && date < today;
+    out.push({ roomId: r.id, room: r.name, start, end, dow, date, sure: !!l.sure, past, on: !!l.sure && !past });
   }
   PH.items = out;
 }
 function paintPhoto() {
-  const has = PH.items.length > 0 || (PH.raw.length > 0 && PH.mode === 'w');
+  const has = PH.items.length > 0 || (PH.raw.length > 0 && (PH.mode === 'w' || PH.needDate));
   $('#lp-pick').disabled = PH.busy;
   $('#lp-result').hidden = !has;
   if (!has) return;
+  $('#lp-datewrap').hidden = !PH.needDate;
+  if (PH.needDate && $('#lp-date').value !== PH.pickDate) $('#lp-date').value = PH.pickDate;
+  $('#lp-date').disabled = PH.busy;
   $('#lp-dated').hidden = !PH.dated;
   $('#lp-dated').setAttribute('aria-pressed', String(PH.mode === 'd'));
   $('#lp-weekly').setAttribute('aria-pressed', String(PH.mode === 'w'));
@@ -996,15 +1004,17 @@ function paintPhoto() {
     const flags = (x.past ? ' · 지난 날짜' : '') + (x.sure ? '' : ' · 시간을 확인해 주세요');
     ul.append(h('li', { class: 'lesson' }, h('label', { class: 'check' }, box, h('span', null, when + ' · ' + x.room, h('small', { text: hm(x.start) + ' – ' + hm(x.end) + flags })))));
   });
-  if (!PH.items.length) ul.append(h('li', { class: 'empty', text: '예약을 받는 시간 안에 드는 레슨이 없어요.' }));
-  $('#lp-note').textContent = (PH.mode === 'w' ? '고른 레슨이 매주 그 요일마다 들어가요.' : '고른 레슨이 사진에 적힌 날짜에만 들어가요.')
-    + (PH.skipped ? ' 5층 방 번호가 없는 레슨 ' + PH.skipped + '칸은 뺐어요.' : '');
+  const noDate = PH.needDate && !PH.pickDate;
+  if (!PH.items.length) ul.append(h('li', { class: 'empty', text: noDate ? '넣을 날짜를 위에서 골라 주세요.' : '예약을 받는 시간 안에 드는 레슨이 없어요.' }));
+  $('#lp-note').textContent = (PH.mode === 'w' ? '고른 레슨이 매주 그 요일마다 들어가요.' : PH.needDate ? '고른 레슨이 위에서 고른 날짜에만 들어가요.' : '고른 레슨이 사진에 적힌 날짜에만 들어가요.')
+    + (PH.skipped ? ' 5층 방 번호가 없는 레슨 ' + PH.skipped + '칸은 뺐어요.' : '')
+    + (PH.unsure ? ' 방 번호를 읽지 못한 줄의 레슨 ' + PH.unsure + '칸은 넣지 못했어요. 그 방은 아래 표에서 직접 넣어 주세요.' : '');
   $('#lp-save').disabled = PH.busy;
   $('#lp-cancel').disabled = PH.busy;
 }
 async function photoPicked(files) {
   if (PH.busy || !isAdmin() || !files || !files.length) return;
-  PH.busy = true; PH.raw = []; PH.items = []; PH.skipped = 0;
+  PH.busy = true; PH.raw = []; PH.items = []; PH.skipped = 0; PH.unsure = 0; PH.needDate = false; PH.pickDate = '';
   paintPhoto();
   setMsg('#lp-msg', '사진을 읽을 준비를 하고 있어요. 처음에는 조금 걸려요.');
   $('#lp-debug').hidden = true;
@@ -1022,25 +1032,34 @@ async function photoPicked(files) {
     const step = (what, p) => setMsg('#lp-msg', head + (/recogn|칸/.test(what) ? '글자를 읽는 중이에요… ' : '읽을 준비를 하는 중이에요… ') + Math.round(Math.max(0, Math.min(1, p)) * 100) + '%');
     try {
       const res = await lib.readFile(files[i], { rooms, today: kstNow().date, debug: photoDebug() }, step);
-      if (photoDebug()) dump += JSON.stringify({ ok: res.ok, why: res.why, size: res.size, boxes: res.boxes, noRoom: res.noRoom, dated: res.dated, lessons: res.lessons, loose: res.loose }) + '\n'
+      if (photoDebug()) dump += JSON.stringify({ ok: res.ok, why: res.why, layout: res.layout, size: res.size, boxes: res.boxes, noRoom: res.noRoom, unsure: res.unsure, dated: res.dated, needDate: res.needDate, readDate: res.readDate, lessons: res.lessons, loose: res.loose }) + '\n'
         + (res.words || []).map(w => w.t + ' @' + [w.x0, w.y0, w.x1, w.y1].map(Math.round).join(',') + (w.again ? ' *' : '')).join('\n') + '\n';
       if (!res.ok) { why = why || res.why || 'fail'; continue; }
+      if (res.needDate && res.lessons.length) {
+        /* 날짜를 못 읽은 하루 일정표는 한 번에 한 장만: 고른 날짜 하나를 그 사진에 쓴다 */
+        if (PH.needDate) { why = why || 'manydates'; continue; }
+        PH.needDate = true; PH.pickDate = res.readDate || '';
+      }
       read++;
       PH.skipped += res.noRoom || 0;
-      if (!res.dated) dated = false;
+      PH.unsure += res.unsure || 0;
+      if (!res.dated && !res.needDate) dated = false;
       for (const l of res.lessons) PH.raw.push(l);
     } catch (e) { why = why || (e && e.message) || 'fail'; if (photoDebug()) dump += 'error: ' + (e && (e.stack || e.message || e)) + '\n'; }
   }
   if (lib.done) lib.done();
   PH.busy = false;
-  PH.dated = dated && PH.raw.some(l => l.date);
+  PH.dated = (dated && PH.raw.some(l => l.date)) || PH.needDate;
   PH.mode = PH.dated ? 'd' : 'w';
   photoBuild();
   if (photoDebug()) { $('#lp-debug').hidden = false; $('#lp-debug').textContent = dump; }
   const failed = files.length - read;
-  if (!read) setMsg('#lp-msg', (PHOTO_WHY[why] || '사진을 읽지 못했어요.') + ' 표로 된 주간 일정표 사진인지 확인해 주세요. 아래 표에서 직접 넣을 수도 있어요.', 'err');
+  const lost = PH.unsure ? ' 방 번호를 읽지 못한 줄의 레슨 ' + PH.unsure + '칸은 넣지 못했어요.' : '';
+  if (!read) setMsg('#lp-msg', (PHOTO_WHY[why] || '사진을 읽지 못했어요.') + ' 표로 된 주간 일정표나 하루 일정표 사진인지 확인해 주세요. 아래 표에서 직접 넣을 수도 있어요.', 'err');
+  else if (PH.needDate && !PH.pickDate) setMsg('#lp-msg', '사진에서 날짜를 읽지 못했어요. 아래에서 넣을 날짜를 골라 주세요.' + lost, failed || PH.unsure ? 'err' : '');
+  else if (!PH.items.length && PH.unsure) setMsg('#lp-msg', '사진이 작거나 흐려서 방 번호를 읽지 못했어요. 레슨 ' + PH.unsure + '칸을 넣지 못했어요. 더 크고 또렷한 원본 사진으로 다시 골라 주세요. 아래 표에서 직접 넣을 수도 있어요.', 'err');
   else if (!PH.items.length) setMsg('#lp-msg', '사진은 읽었지만 5층 방(501호~517호) 레슨은 없었어요.' + (PH.skipped ? ' 5층 방 번호가 없는 레슨 ' + PH.skipped + '칸은 뺐어요.' : ''), failed ? 'err' : '');
-  else setMsg('#lp-msg', '5층 방 레슨 ' + PH.items.length + '건을 읽었어요. 맞는지 보고 「고른 레슨 넣기」를 눌러 주세요.' + (failed ? ' 사진 ' + failed + '장은 읽지 못했어요.' : ''), failed ? 'err' : 'ok');
+  else setMsg('#lp-msg', '5층 방 레슨 ' + PH.items.length + '건을 읽었어요. 맞는지 보고 「고른 레슨 넣기」를 눌러 주세요.' + (PH.needDate ? ' 날짜를 확실히 읽지 못했으니 아래 날짜가 맞는지 봐 주세요.' : '') + lost + (failed ? ' 사진 ' + failed + '장은 읽지 못했어요.' : ''), failed || PH.unsure ? 'err' : 'ok');
   paintPhoto();
 }
 async function photoSave() {
@@ -1065,7 +1084,7 @@ async function photoSave() {
   }
   PH.busy = false;
   S.lesEd = PH.mode === 'w' ? { scope: 'w', key: String(picked[0].dow) } : { scope: 'd', key: picked[0].date };
-  PH.raw = []; PH.items = [];
+  PH.raw = []; PH.items = []; PH.needDate = false; PH.pickDate = ''; PH.unsure = 0;
   setMsg('#lp-msg', '레슨 ' + n + '건을 넣었어요. 아래 표에서 확인하고 고칠 수 있어요.', 'ok');
   paintPhoto();
   paint();
@@ -1073,7 +1092,7 @@ async function photoSave() {
 }
 function photoClear() {
   if (PH.busy) return;
-  PH.raw = []; PH.items = [];
+  PH.raw = []; PH.items = []; PH.needDate = false; PH.pickDate = ''; PH.unsure = 0;
   setMsg('#lp-msg', '');
   paintPhoto();
 }
@@ -1819,6 +1838,12 @@ function wire() {
   $('#lp-file').addEventListener('change', () => { const f = Array.from($('#lp-file').files || []); $('#lp-file').value = ''; photoPicked(f); });
   $('#lp-dated').addEventListener('click', () => { if (!PH.busy && PH.dated) { PH.mode = 'd'; photoBuild(); paintPhoto(); } });
   $('#lp-weekly').addEventListener('click', () => { if (!PH.busy) { PH.mode = 'w'; photoBuild(); paintPhoto(); } });
+  $('#lp-date').addEventListener('change', () => {
+    if (PH.busy || !PH.needDate) return;
+    const v = String($('#lp-date').value || '');
+    PH.pickDate = /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '';
+    photoBuild(); paintPhoto();
+  });
   $('#lp-list').addEventListener('change', e => { const b = e.target, i = b && b.dataset ? Number(b.dataset.i) : NaN; if (PH.items[i]) PH.items[i].on = !!b.checked; });
   $('#lp-save').addEventListener('click', photoSave);
   $('#lp-cancel').addEventListener('click', photoClear);
