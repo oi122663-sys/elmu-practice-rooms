@@ -6,7 +6,7 @@
 
 const Store = window.ElmuStore;
 const FIREBASE_VERSION = '13.4.0';
-const APP_VER = '22';
+const APP_VER = '23';
 const TZ = 'Asia/Seoul';
 
 /* ---------- 고정 자료: 배치도에서 옮긴 방 (단위 cm) ---------- */
@@ -34,7 +34,8 @@ const ROOMS = [
 const ROOM_BY_ID = Object.fromEntries(ROOMS.map(r => [r.id, r]));
 const KIND = { grand: '그랜드 피아노', upright: '업라이트 피아노' };
 /* 기본값. 관리자가 "운영 설정"에서 바꾸면 그 값이 쓰인다. */
-const DEF = { open: 540, close: 1320, slot: 30, max: 120, studentBooking: true, showNames: false };
+/* assign: 학생은 날짜만 신청하고 방과 시간은 관리자가 정한다. false 면 학생이 방과 시간을 골라 신청한다. */
+const DEF = { open: 540, close: 1320, slot: 30, max: 120, studentBooking: true, showNames: false, assign: true };
 
 /* ---------- 작은 도구 ---------- */
 const $ = s => document.querySelector(s);
@@ -86,6 +87,7 @@ function validCfg(v) {
   if (Number.isInteger(v.max) && v.max >= 0 && v.max <= 1440) c.max = v.max;
   if (typeof v.studentBooking === 'boolean') c.studentBooking = v.studentBooking;
   if (typeof v.showNames === 'boolean') c.showNames = v.showNames;
+  if (typeof v.assign === 'boolean') c.assign = v.assign;
   return c;
 }
 /* ---------- 상태 ---------- */
@@ -100,6 +102,7 @@ const S = {
   sheetRoom: null, pending: false,
   backTo: null, wantStart: undefined, members: null, membersFail: false,
   upcoming: null, upFail: false, upNames: {},
+  asks: null, asksFail: false, assign: null,
   lessons: {}, lessonDb: { w: {}, d: {} }, lesEd: { scope: 'w', key: '1' }
 };
 /* 관리자용 주소(admin.html)에서는 관리자 기능만, 학생용 주소에서는 학생 예약만 연다.
@@ -111,7 +114,9 @@ const profile = () => (ADMIN_PAGE && !isDemo()) ? null : (S.st.profile || null);
 /* 관리자가 가입을 승인한 학생 */
 const approved = () => { const p = profile(); return !!p && p.ok === true; };
 /* 예약은 관리자이거나, 가입이 승인된 학생만 넣는다 */
-const canBook = () => !!S.store && !!S.st.uid && S.st.ready && (isAdmin() || (S.cfg.studentBooking && approved()));
+const canBook = () => !!S.store && !!S.st.uid && S.st.ready && (isAdmin() || (S.cfg.studentBooking && !S.cfg.assign && approved()));
+/* 방과 시간을 관리자가 정하는 방식에서는, 가입이 승인된 학생이 날짜만 신청한다 */
+const canAsk = () => !!S.store && !!S.st.uid && S.st.ready && !isAdmin() && S.cfg.studentBooking && S.cfg.assign && approved();
 /* 로그인만 하면 예약할 수 있는 방문자 */
 const needsLogin = () => S.st.kind === 'firebase' && S.st.ready && !S.st.account && (ADMIN_PAGE || S.cfg.studentBooking);
 /* 계정은 있는데 이름을 아직 적지 못한 학생 */
@@ -234,6 +239,17 @@ function myOnDay() {
 const onceText = m => '하루에 한 번만 신청할 수 있어요. 이 날은 이미 ' + m.room.name + ' ' + hm(m.b.s) + ' – ' + hm(m.b.e)
   + (m.b.p ? ' 신청' : ' 예약') + '이 있어요. 바꾸려면 먼저 취소해 주세요.';
 const hasList = () => !!S.store && !!S.st.uid && S.st.ready && (isAdmin() || approved());
+/* 날짜만 신청한 것: 관리자에게는 모두, 학생에게는 자기 것만 온다. 지난 날짜는 뺀다. */
+const askItems = () => { const t = kstNow().date; return (S.asks || []).filter(a => a.d >= t); };
+const askKeys = list => { const t = kstNow().date, o = {}; for (const a of list || []) if (a.d >= t) o[a.u + '|' + a.d] = 1; return o; };
+const myAsk = d => !isAdmin() && (S.asks || []).some(a => a.u === S.st.uid && a.d === d);
+const askName = a => { const m = (S.members || []).find(x => x.uid === a.u); return m ? m.name + (m.id ? ' (' + m.id + ')' : '') : '이름 없음'; };
+/* 그 학생이 그 날짜에 확정된 예약을 받았는지 */
+function bookedOn(u, d) {
+  const t = (S.upcoming || {})[d] || {};
+  for (const r of ROOMS) for (const b of (t[r.id] || [])) if (b.u === u && !b.p) return { room: r, b };
+  return null;
+}
 
 /* ---------- 배치도 그리기 ---------- */
 const mapNodes = {};
@@ -417,7 +433,7 @@ function paint() {
   const reqBtn = $('#btn-requests');
   reqBtn.hidden = !hasList();
   if (admin) {
-    const waitN = upcomingList().length;
+    const waitN = upcomingList().length + askItems().length;
     reqBtn.textContent = '승인 대기 ' + waitN + '건';
     reqBtn.className = 'btn' + (waitN ? ' primary' : '');
   } else { reqBtn.textContent = '내 신청·예약'; reqBtn.className = 'btn'; }
@@ -469,7 +485,8 @@ function paint() {
   $('#tt-hint').textContent = book
     ? (admin ? '빈 칸을 누르면 그 시간으로 예약을 넣어요. 예약된 칸을 누르면 그 방의 예약을 볼 수 있어요.'
       : '빈 칸을 누르면 그 시간으로 예약을 신청해요. 하루에 한 번' + (S.cfg.max > 0 ? ', 최대 ' + lenLabel(S.cfg.max) + '까지' : '') + ' 신청할 수 있고 관리자가 승인하면 확정돼요.')
-    : waitingOk() ? '색이 칠해진 칸은 예약된 시간이에요. 관리자가 가입을 승인하면 빈 칸을 눌러 신청할 수 있어요.'
+    : canAsk() ? '색이 칠해진 칸은 예약된 시간이에요. 방과 시간은 관리자가 정하니, 위에서 날짜만 신청해 주세요.'
+    : waitingOk() ? (S.cfg.assign ? '색이 칠해진 칸은 예약된 시간이에요. 관리자가 가입을 승인하면 날짜를 골라 신청할 수 있어요.' : '색이 칠해진 칸은 예약된 시간이에요. 관리자가 가입을 승인하면 빈 칸을 눌러 신청할 수 있어요.')
     : offer && ADMIN_PAGE ? '색이 칠해진 칸은 예약된 시간이에요. 관리자로 로그인하면 예약을 넣고 승인할 수 있어요.'
     : offer ? '색이 칠해진 칸은 예약된 시간이에요. 빈 칸을 눌러 예약하려면 로그인이 필요해요. 학생은 하루에 한 번 신청할 수 있어요.'
     : '색이 칠해진 칸은 예약된 시간이에요.';
@@ -543,6 +560,7 @@ function paint() {
     }
   }
 
+  paintAsk();
   if (S.sheetRoom) paintRoomSheet(false);
   if (!$('#sheet-members').hidden) paintMembers();
   if (!$('#sheet-requests').hidden) { if (hasList()) paintRequests(); else closeSheets(); }
@@ -640,6 +658,7 @@ function paintRoomSheet(fresh, preferStart) {
     : nameFirst ? '이름을 등록하면 예약할 수 있어요.'
     : waitingOk() ? '가입 신청을 보냈어요. 관리자가 가입을 승인하면 예약을 신청할 수 있어요.'
     : wrongPage() ? (ADMIN_PAGE ? '학생 계정으로는 여기서 예약할 수 없어요. 학생용 주소에서 신청해 주세요.' : '관리자 계정이에요. 예약을 넣거나 승인하려면 관리자용 주소에서 해 주세요.')
+    : canAsk() ? '방과 시간은 관리자가 정해요. 날짜 아래의 「이 날짜로 신청하기」로 날짜만 신청해 주세요.'
     : (!S.cfg.studentBooking && !isAdmin()) ? '예약은 학원에 요청해 주세요. 이 화면에서는 예약된 시간만 볼 수 있어요.'
     : (S.st.kind === 'firebase' && !S.st.ready) ? '확인하는 중이에요.'
     : '지금은 예약을 넣을 수 없고, 예약된 시간만 볼 수 있어요.';
@@ -655,6 +674,10 @@ function paintRoomSheet(fresh, preferStart) {
   $('#f-who').hidden = isAdmin() || !me;
   $('#f-who').textContent = me ? '예약자: ' + me.name : '';
   $('#f-name').placeholder = '예약하는 학생 이름';
+  /* 날짜 신청을 배정하는 중이면, 그 학생 이름으로 넣는다 */
+  const asg = isAdmin() && S.assign && S.assign.d === S.date ? S.assign : null;
+  if (asg) { $('#f-title').textContent = asg.name + ' 학생 배정하기'; $('#f-submit').textContent = '배정하고 승인'; $('#f-name').value = asg.name; }
+  $('#f-name').readOnly = !!asg;
   const selS = $('#f-start'), selL = $('#f-len');
   if (fresh || document.activeElement !== selS) {
     const keep = fresh ? preferStart : Number(selS.value);
@@ -698,6 +721,7 @@ function errText(e) {
   if (code === 'taken') return '방금 이 시간에 다른 예약이 먼저 들어왔어요. 시간을 다시 골라 주세요.';
   if (code === 'denied') return '이 예약은 지금 계정으로 바꿀 수 없어요.';
   if (code === 'daily') return '하루에 한 번만 신청할 수 있어요. 이 날은 이미 신청이나 예약이 있어요.';
+  if (code === 'asked') return '이 날짜는 이미 신청했어요.';
   if (code === 'gone') return '그 사이 신청이 취소됐거나 바뀌었어요. 목록을 다시 확인해 주세요.';
   if (code === 'offline') return '연결이 끊겨 있어요. 다시 연결되면 눌러 주세요.';
   if (code === 'slow') return '연결이 느려서 저장됐는지 확인하지 못했어요. 잠시 뒤 시간표에 나타나는지 봐 주세요.';
@@ -725,11 +749,14 @@ async function onSubmit(ev) {
   setMsg('#sr-msg', '');
   setMsg('#f-msg', '저장하는 중이에요.');
   let done = '', failed = null;
+  const asg = admin && S.assign && S.assign.d === date ? S.assign : null;
   try {
-    await S.store.book(date, roomId, start, end, name, note);
+    if (asg) { muteAsk(asg.u, asg.d); await S.store.assign(asg.u, date, roomId, start, end, name); S.assign = null; }
+    else await S.store.book(date, roomId, start, end, name, note);
     $('#f-name').value = '';
     $('#f-note').value = '';
-    done = hm(start) + ' – ' + hm(end) + (admin ? ' 예약했어요.' : ' 신청했어요. 관리자가 승인하면 확정돼요.');
+    done = asg ? asg.name + ' 학생에게 ' + ROOM_BY_ID[roomId].name + ' ' + hm(start) + ' – ' + hm(end) + '를 배정했어요.'
+      : hm(start) + ' – ' + hm(end) + (admin ? ' 예약했어요.' : ' 신청했어요. 관리자가 승인하면 확정돼요.');
   } catch (e) { failed = e; }
   S.pending = false;
   paint();
@@ -771,6 +798,93 @@ async function onApprove(btn, date, roomId, booking, msgSel) {
   else setMsg(msgSel, hm(booking.s) + ' – ' + hm(booking.e) + ' 신청을 승인했어요.', 'ok');
 }
 
+/* ---------- 날짜만 신청 (방과 시간은 관리자가 정하는 방식) ---------- */
+const muteAsk = (u, d) => { N.mute[N.key + '/ask|' + u + '|' + d] = Date.now(); };
+function paintAsk() {
+  const now = kstNow(), bar = $('#askbar'), ab = $('#assignbar');
+  /* 관리자: 어느 신청을 배정하는 중인지 알려 주는 띠 */
+  const as = isAdmin() ? S.assign : null;
+  ab.hidden = !as;
+  if (as) $('#assign-text').textContent = as.name + ' 학생의 ' + dateLabel(as.d) + ' 신청을 배정하는 중이에요. 시간표의 빈 칸이나 배치도의 방을 눌러 방과 시간을 정해 주세요.';
+  /* 학생: 보고 있는 날짜로 신청 */
+  const show = canAsk();
+  bar.hidden = !show;
+  if (!show) return;
+  const over = S.date < now.date || (S.date === now.date && now.min >= S.cfg.close);
+  const mine = myOnDay(), asked = myAsk(S.date), ready = !!S.asks && S.dayLoaded;
+  $('#ask-text').textContent = over ? (S.date < now.date ? '지난 날짜는 신청할 수 없어요.' : '오늘은 운영 시간이 끝났어요. 다른 날짜를 골라 주세요.')
+    : mine ? '이 날은 ' + mine.room.name + ' ' + hm(mine.b.s) + ' – ' + hm(mine.b.e) + (mine.b.p ? ' 신청이 있어요.' : '로 배정됐어요.')
+    : asked ? dateLabel(S.date) + '로 신청했어요. 관리자가 방과 시간을 정하면 알려 드려요.'
+    : dateLabel(S.date) + '에 연습실을 쓰려면 날짜만 신청해 주세요. 방과 시간은 관리자가 정해 알려 드려요.';
+  $('#ask-do').hidden = over || !!mine || asked;
+  $('#ask-do').disabled = S.pending || !ready;
+  $('#ask-undo').hidden = over || !!mine || !asked;
+}
+async function onAsk() {
+  if (S.pending || !canAsk()) return;
+  const date = S.date, now = kstNow();
+  if (date < now.date || (date === now.date && now.min >= S.cfg.close) || myOnDay() || myAsk(date)) return;
+  S.pending = true;
+  paintAsk();
+  setMsg('#ask-msg', '신청하는 중이에요.');
+  let failed = null;
+  try { await S.store.ask(date); } catch (e) { failed = e; }
+  S.pending = false;
+  paint();
+  setMsg('#ask-msg', failed ? errText(failed) : '신청을 보냈어요.', failed ? 'err' : 'ok');
+}
+async function onUnask(btn, date, msgSel) {
+  if (S.pending || !S.store || isAdmin()) return;
+  if (!btn.dataset.armed) {
+    btn.dataset.armed = '1';
+    btn.textContent = '정말 취소할까요?';
+    setTimeout(() => { if (btn.isConnected && btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '신청 취소'; } }, 4000);
+    return;
+  }
+  S.pending = true;
+  btn.disabled = true;
+  let failed = null;
+  muteAsk(S.st.uid, date); /* 내가 거둔 신청은 나에게 알리지 않는다 */
+  try { await S.store.unask(date); } catch (e) { failed = e; }
+  S.pending = false;
+  delete btn.dataset.armed; btn.textContent = '신청 취소'; btn.disabled = false;
+  paint();
+  setMsg(msgSel, failed ? errText(failed) : '신청을 취소했어요.', failed ? 'err' : 'ok');
+}
+async function onDeny(btn, a) {
+  if (S.pending || !S.store || !isAdmin()) return;
+  if (!btn.dataset.armed) {
+    btn.dataset.armed = '1';
+    btn.textContent = '정말 거절할까요?';
+    setTimeout(() => { if (btn.isConnected && btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '거절'; } }, 4000);
+    return;
+  }
+  S.pending = true;
+  btn.disabled = true;
+  let failed = null;
+  muteAsk(a.u, a.d);
+  try { await S.store.deny(a.u, a.d); } catch (e) { failed = e; }
+  S.pending = false;
+  if (S.assign && S.assign.u === a.u && S.assign.d === a.d) S.assign = null;
+  paint();
+  setMsg('#rq-msg', failed ? errText(failed) : '신청을 거절했어요.', failed ? 'err' : 'ok');
+}
+/* 관리자가 「배정하기」를 누르면 그 날짜로 가서, 시간표에서 방과 시간을 고르게 한다 */
+function startAssign(a) {
+  if (!isAdmin() || S.pending) return;
+  const m = (S.members || []).find(x => x.uid === a.u);
+  setDate(a.d);
+  if (!$('#shade').hidden) closeSheets();
+  S.assign = { u: a.u, d: a.d, name: m ? m.name : '학생' };
+  paint();
+  $('#assign-stop').focus();
+}
+function stopAssign() {
+  S.assign = null;
+  $('#f-name').value = '';
+  paint();
+}
+
 /* ---------- 승인 대기 목록 (관리자) · 내 신청과 예약 (학생) ---------- */
 function openRequests() {
   if (!hasList()) return;
@@ -787,13 +901,32 @@ function paintRequests() {
   const armedKey = armed ? armed.dataset.key : null;
   ul.textContent = '';
   $('#rq-title').textContent = admin ? '승인 대기' : '내 신청·예약';
+  const asks = loaded ? askItems() : [];
   $('#rq-sub').textContent = !loaded ? '불러오는 중이에요.' : S.upFail ? '목록을 불러오지 못했어요.'
-    : admin ? '승인을 기다리는 신청 ' + list.length + '건' : '오늘부터의 내 신청과 예약 ' + list.length + '건';
-  $('#rq-hint').textContent = admin
-    ? '승인하면 예약이 확정돼요. 거절하면 신청이 지워지고 그 시간이 다시 비어요.'
+    : admin ? '승인을 기다리는 신청 ' + (list.length + asks.length) + '건' : '오늘부터의 내 신청과 예약 ' + (list.length + asks.length) + '건';
+  $('#rq-hint').textContent = S.cfg.assign
+    ? (admin ? '「배정하기」를 누른 뒤 시간표에서 방과 시간을 정하면 예약이 확정돼요. 거절하면 신청이 지워져요.'
+      : '관리자가 방과 시간을 정하면 예약으로 바뀌어요. 거절된 신청은 목록에서 사라져요.')
+    : admin ? '승인하면 예약이 확정돼요. 거절하면 신청이 지워지고 그 시간이 다시 비어요.'
     : '관리자가 승인하면 "승인됨"으로 바뀌어요. 거절된 신청은 목록에서 사라지고 그 시간이 다시 비어요.';
   if (!loaded) return;
-  if (!list.length) ul.append(h('li', { class: 'empty', text: S.upFail ? '잠시 뒤 다시 열어 주세요.' : admin ? '승인을 기다리는 신청이 없어요.' : '오늘부터 잡힌 신청이나 예약이 없어요.' }));
+  for (const a of asks) {
+    const key = 'ask|' + a.u + '|' + a.d;
+    const who = h('div', { class: 'who' }, h('b', { text: dateLabel(a.d) }), h('span', { text: admin ? askName(a) : '방과 시간 배정 대기' }));
+    if (admin) who.append(h('small', { text: '방과 시간을 정해 주세요.' }));
+    const acts = h('div', { class: 'acts' });
+    if (admin) {
+      const yes = h('button', { class: 'btn primary', type: 'button', 'data-assign': key, text: '배정하기' });
+      yes.addEventListener('click', () => startAssign(a));
+      acts.append(yes);
+    }
+    const no = h('button', { class: 'btn danger', type: 'button', 'data-key': key, text: admin ? '거절' : '신청 취소' });
+    if (armedKey === key) { no.dataset.armed = '1'; no.textContent = admin ? '정말 거절할까요?' : '정말 취소할까요?'; }
+    no.addEventListener('click', () => admin ? onDeny(no, a) : onUnask(no, a.d, '#rq-msg'));
+    acts.append(no);
+    ul.append(h('li', { class: 'pend' }, who, acts));
+  }
+  if (!list.length && !asks.length) ul.append(h('li', { class: 'empty', text: S.upFail ? '잠시 뒤 다시 열어 주세요.' : admin ? '승인을 기다리는 신청이 없어요.' : '오늘부터 잡힌 신청이나 예약이 없어요.' }));
   for (const it of list) {
     const b = it.b, key = it.date + '|' + it.room.id + '|' + b.id;
     const who = h('div', { class: 'who' }, h('b', { text: dateLabel(it.date) + ' · ' + it.room.name }), h('span', { class: 'num', text: hm(b.s) + ' – ' + hm(b.e) }));
@@ -828,6 +961,7 @@ function openSettings() {
   $('#s-slot').value = String(c.slot);
   pick($('#s-max'), c.max, lenLabel(c.max));
   $('#s-student').checked = c.studentBooking;
+  $('#s-assign').checked = c.assign;
   $('#s-names').checked = c.showNames;
   setMsg('#s-msg', '');
   $('#s-aid').hidden = !canAid();
@@ -841,7 +975,7 @@ async function onSaveSettings(ev) {
   const next = {
     open: Number($('#s-open').value), close: Number($('#s-close').value),
     slot: Number($('#s-slot').value), max: Number($('#s-max').value),
-    studentBooking: $('#s-student').checked, showNames: $('#s-names').checked
+    studentBooking: $('#s-student').checked, showNames: $('#s-names').checked, assign: $('#s-assign').checked
   };
   if (!(next.close > next.open)) { setMsg('#s-msg', '닫는 시간이 여는 시간보다 늦어야 해요.', 'err'); return; }
   S.pending = true;
@@ -1385,7 +1519,7 @@ function watchNames() {
   stopNames = S.store.watchNames(date, names => { if (date === S.date) { S.names = names || {}; paint(); } });
 }
 /* 오늘부터의 예약은 목록을 볼 수 있는 사람(관리자, 가입한 학생)만 듣는다. 날짜가 바뀌면 다시 듣는다. */
-let stopUp = null, stopUpNames = null, upKey = '';
+let stopUp = null, stopUpNames = null, stopAsks = null, upKey = '';
 function watchUp() {
   const want = hasList();
   const key = want ? [kstNow().date, S.st.uid, isAdmin()].join('|') : '';
@@ -1393,13 +1527,25 @@ function watchUp() {
   upKey = key;
   if (stopUp) { stopUp(); stopUp = null; }
   if (stopUpNames) { stopUpNames(); stopUpNames = null; }
+  if (stopAsks) { stopAsks(); stopAsks = null; }
   S.upcoming = null; S.upFail = false; S.upNames = {};
+  S.asks = null; S.asksFail = false; S.assign = null;
   if (!want) return;
+  if (S.store.watchAsks) stopAsks = S.store.watchAsks(list => {
+    if (key !== upKey) return;
+    S.asks = list || []; S.asksFail = !list;
+    /* 배정하던 신청을 그 사이 학생이 거뒀으면 배정도 그만둔다 */
+    if (S.assign && !S.asks.some(a => a.u === S.assign.u && a.d === S.assign.d)) S.assign = null;
+    paint();
+  });
+  else S.asks = [];
   const today = kstNow().date;
   stopUp = S.store.watchFrom(today, tree => { if (key !== upKey) return; S.upcoming = tree || {}; S.upFail = !tree; paint(); });
   if (isAdmin()) stopUpNames = S.store.watchNamesFrom(today, n => { if (key !== upKey) return; S.upNames = n || {}; paint(); });
 }
 function setDate(d) {
+  if (S.assign && S.assign.d !== d) S.assign = null;
+  if (d !== S.date) { setMsg('#ask-msg', ''); const u = $('#ask-undo'); delete u.dataset.armed; u.textContent = '신청 취소'; }
   S.date = d;
   if (!$('#shade').hidden) closeSheets();
   if (S.store) watchDay();
@@ -1556,7 +1702,7 @@ function notifyCheck() {
   if (S.upcoming && !S.upFail) {
     const cur = snapNow(admin);
     /* 미리 보기에서는 학생 화면과 관리자 화면을 오가므로, 처음 볼 때 다른 쪽의 기준도 함께 잡아 둔다 */
-    if (isDemo()) { const other = (admin ? 's:' : 'a:') + S.st.uid; if (!N.mem[other]) N.mem[other] = JSON.stringify(admin ? { b: snapNow(false).b, ok: 1 } : { b: snapNow(true).b }); }
+    if (isDemo()) { const other = (admin ? 's:' : 'a:') + S.st.uid, peek = r => S.store.peekAsks ? askKeys(S.store.peekAsks(r)) : undefined; if (!N.mem[other]) N.mem[other] = JSON.stringify(admin ? { b: snapNow(false).b, ok: 1, a: peek(false) } : { b: snapNow(true).b, a: peek(true) }); }
     if (base.b) {
       for (const k of Object.keys(cur.b)) {
         const was = base.b[k];
@@ -1581,6 +1727,29 @@ function notifyCheck() {
     for (const k of Object.keys(N.names)) if (cur.b[k] && !cur.names[k]) cur.names[k] = N.names[k];
     base.b = cur.b; N.names = cur.names;
   }
+  /* 날짜만 신청한 것: 새 신청(관리자), 배정·거절(학생), 학생이 거둔 신청(관리자) */
+  if (S.asks && !S.asksFail && S.upcoming && !S.upFail) {
+    const curA = askKeys(S.asks);
+    if (base.a) {
+      if (admin) for (const k of Object.keys(curA)) {
+        if (base.a[k]) continue;
+        const [u, d] = k.split('|');
+        found.push({ tone: 'new', open: 'requests', tag: 'a' + k, title: '새 연습실 신청', body: askName({ u }) + ' · ' + dateLabel(d) + ' · 방과 시간을 정해 주세요.' });
+      }
+      for (const k of Object.keys(base.a)) {
+        const [u, d] = k.split('|');
+        if (curA[k] || d < now.date || muted('ask|' + k)) continue;
+        /* 배정됐으면 그 학생의 확정된 예약이 생긴다. 예약 소식은 신청이 지워진 소식보다 조금 늦게 올 수 있어 잠깐 기다린다. */
+        const got = bookedOn(u, d);
+        if (!got && (N.wait['a' + k] = (N.wait['a' + k] || 0) + 1) <= 3) { curA[k] = 1; again = true; continue; }
+        delete N.wait['a' + k];
+        if (admin) { if (!got) found.push({ tone: 'off', tag: 'u' + k, title: '신청이 취소됐어요', body: askName({ u }) + ' · ' + dateLabel(d) }); }
+        else if (got) found.push({ tone: 'ok', open: 'requests', tag: 'o' + k, title: '신청이 승인됐어요', body: got.room.name + ' · ' + dateLabel(d) + ' ' + hm(got.b.s) + '–' + hm(got.b.e) + '로 배정됐어요.' });
+        else found.push({ tone: 'off', open: 'requests', tag: 'd' + k, title: '신청이 승인되지 않았어요', body: dateLabel(d) + ' 신청이 거절됐어요. 다른 날짜로 다시 신청할 수 있어요.' });
+      }
+    }
+    base.a = curA;
+  }
   if (admin && S.members && !S.membersFail) {
     const curM = S.members.filter(m => !m.ok);
     if (base.m) for (const m of curM) if (!base.m.includes(m.uid)) found.push({ tone: 'new', open: 'members', tag: 'j' + m.uid, title: '새 가입 신청', body: m.name + (m.id ? ' (' + m.id + ')' : '') + ' 학생이 가입 승인을 기다려요.' });
@@ -1592,7 +1761,7 @@ function notifyCheck() {
   }
   saveBase(who, base);
   if (found.length) announce(found);
-  setBadge(admin ? upcomingList().length + (S.members ? S.members.filter(m => !m.ok).length : 0) : 0);
+  setBadge(admin ? upcomingList().length + askItems().length + (S.members ? S.members.filter(m => !m.ok).length : 0) : 0);
   if (again) notifyPoke();
 }
 /* 한꺼번에 많이 바뀌었으면 앞의 둘만 보여 주고 나머지는 묶는다 */
@@ -1854,6 +2023,9 @@ function wire() {
   $('#btn-login').addEventListener('click', () => openLogin('login'));
   $('#btn-members').addEventListener('click', openMembers);
   $('#btn-requests').addEventListener('click', openRequests);
+  $('#ask-do').addEventListener('click', onAsk);
+  $('#ask-undo').addEventListener('click', () => onUnask($('#ask-undo'), S.date, '#ask-msg'));
+  $('#assign-stop').addEventListener('click', stopAssign);
   $('#sr-login').addEventListener('click', () => openLogin(needsProfile() ? 'profile' : 'login'));
   $('#notice-act').addEventListener('click', () => openLogin('profile'));
   $('#tab-login').addEventListener('click', () => showAcct('login'));

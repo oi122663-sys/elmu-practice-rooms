@@ -465,6 +465,9 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
     <div class="summary" id="summary"></div>
   </div>
 
+  <p class="notice appbar" id="askbar" hidden><span id="ask-text"></span><button class="btn primary" id="ask-do" type="button">이 날짜로 신청하기</button><button class="btn danger" id="ask-undo" type="button" hidden>신청 취소</button><span class="msg" id="ask-msg" role="status"></span></p>
+  <p class="notice appbar" id="assignbar" hidden><span id="assign-text"></span><button class="btn" id="assign-stop" type="button">그만두기</button></p>
+
   <section class="panel">
     <div class="panel-head">
       <h2>5층 연습실 배치도</h2>
@@ -552,6 +555,7 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
           </select></div>
       </div>
       <label class="check" for="s-student"><input type="checkbox" id="s-student"><span>학생이 직접 예약 신청하기<small>학생이 신청하면 관리자가 승인해요. 끄면 관리자만 예약을 넣고, 학생은 보기만 해요.</small></span></label>
+      <label class="check" for="s-assign"><input type="checkbox" id="s-assign"><span>방과 시간은 관리자가 정하기<small>학생은 날짜만 신청하고, 관리자가 승인하면서 방과 시간을 정해요. 끄면 학생이 방과 시간을 골라 신청해요.</small></span></label>
       <label class="check" for="s-names"><input type="checkbox" id="s-names"><span>학생 화면에 예약자 이름 보이기<small>끄면 학생에게는 "예약됨"으로만 보여요.</small></span></label>
       <button class="btn primary" id="s-submit" type="submit">설정 저장</button>
       <p class="msg" id="s-msg" role="status"></p>
@@ -711,8 +715,8 @@ button, .map .room.pick { -webkit-tap-highlight-color: transparent; touch-action
 </div>
 
 <script src="config.js"></script>
-<script src="store.js?v=22"></script>
-<script src="admin-page.js?v=22"></script>
-<script src="app.js?v=22"></script>
+<script src="store.js?v=23"></script>
+<script src="admin-page.js?v=23"></script>
+<script src="app.js?v=23"></script>
 </body>
 </html>

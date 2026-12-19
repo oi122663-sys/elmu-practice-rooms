@@ -3,8 +3,8 @@
  *          (2) 알림을 누르면 앱 화면으로 데려온다.
  * 예약 데이터와 로그인 요청에는 손대지 않는다. 그건 언제나 인터넷으로 바로 간다. */
 'use strict';
-const V = 'elmu-v22';
-const SHELL = ['./', 'admin.html', 'config.js', 'store.js?v=22', 'app.js?v=22', 'admin-page.js?v=22', 'lesson-photo.js?v=22', 'logo.png',
+const V = 'elmu-v23';
+const SHELL = ['./', 'admin.html', 'config.js', 'store.js?v=23', 'app.js?v=23', 'admin-page.js?v=23', 'lesson-photo.js?v=23', 'logo.png',
   'manifest.webmanifest', 'admin.webmanifest', 'icons/icon-192.png', 'icons/admin-icon-192.png'];
 const SDK = 'https://www.gstatic.com/firebasejs/';
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
