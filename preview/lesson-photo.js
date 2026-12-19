@@ -318,10 +318,20 @@
       out = { n: best, full: false, sure: true };
       return true;
     });
+    /* 년·월·일 글자가 뭉개진 작은 사진: 숫자 셋만으로 읽되, 요일 글자가 맞을 때만 믿는다 */
+    if (!out) texts.some(function (s) {
+      m = /(20\d{2})\D{0,3}(\d{1,2})\D{0,3}(\d{1,2})(?!\d)/.exec(s);
+      if (!m) return false;
+      var n = dayNo(Number(m[1]), Number(m[2]), Number(m[3]));
+      if (n === null) return false;
+      out = { n: n, full: false, sure: false, loose: true };
+      return true;
+    });
     var dow = null;
     texts.some(function (s) { m = /[(\[（]\s*([일월화수목금토])\s*(요일)?\s*[)\]）]/.exec(s); if (m) dow = DOW_CHARS.indexOf(m[1]); return !!m; });
     if (out) {
       out.dow = new Date(out.n * 86400000).getUTCDay();
+      if (out.loose) out.sure = dow !== null && dow === out.dow;
       /* 요일 글자가 날짜와 안 맞으면 숫자 하나를 잘못 읽은 것일 수 있다 */
       if (dow !== null && dow !== out.dow) out.sure = false;
       return out;
@@ -573,7 +583,7 @@
     var axis = timeAxis(words, img.width), band = axis && headBand(img, axis);
     if (!band) return Promise.resolve([]);
     var y0 = Math.max(0, band[0] - 2), bh = Math.min(img.height - 1, band[1] + 2) - y0 + 1, bw = img.width;
-    var k = Math.max(1.5, Math.min(3, 6000 / bw));
+    var k = Math.max(1.5, Math.min(5, 6000 / bw));
     var c = document.createElement('canvas');
     c.width = Math.round(bw * k); c.height = Math.round(bh * k);
     var g = c.getContext('2d', { willReadFrequently: true });
